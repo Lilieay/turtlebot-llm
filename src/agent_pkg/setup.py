@@ -11,7 +11,12 @@ setup(
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
     ],
-    install_requires=['setuptools'],
+    install_requires=[
+        'setuptools',
+        'groq',
+        'anyio<4',
+        'python-dotenv'
+    ],
     zip_safe=True,
     maintainer='lilieay',
     maintainer_email='lilieay@todo.todo',
@@ -24,6 +29,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'agent_node = agent_pkg.agent_node:main',
+            'input_node = agent_pkg.input_node:main'
         ],
     },
 )
