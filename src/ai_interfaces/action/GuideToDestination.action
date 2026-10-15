@@ -1,0 +1,14 @@
+# Goal: Robot maps the destination ID to its waypoint and calls Nav2.
+string request_id
+# booth_09, booth_10, or start. Only the system requests start after session end.
+string destination_id
+# Reject new goals at or after this deadline. It is not a trip timeout.
+builtin_interfaces/Time valid_until
+---
+# Result: read the Action terminal status as well; cancellation is not success.
+# 0 means no error. Nonzero codes and messages are supplied by Robot.
+uint16 error_code
+string error_msg
+---
+# Feedback: metres remaining; -1 when unavailable.
+float32 distance_remaining_m
