@@ -34,6 +34,8 @@ setup(
             'mock_robot = agent_pkg.testing.mock_robot:main',
             'intent_evaluate = agent_pkg.testing.intent_evaluation:main',
             'text_input_node = agent_pkg.testing.text_input_node:main',
+            'subtitle_node = agent_pkg.subtitle_node:main',
+            'subtitle_input_node = agent_pkg.testing.subtitle_input_node:main',
         ],
     },
 )

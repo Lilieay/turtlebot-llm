@@ -1,0 +1,198 @@
+"""Exercise generated ROS messages through the real subtitle bridge."""
+
+import time
+
+import pytest
+
+rclpy = pytest.importorskip('rclpy')
+Context = pytest.importorskip('rclpy.context').Context
+SingleThreadedExecutor = pytest.importorskip('rclpy.executors').SingleThreadedExecutor
+Node = pytest.importorskip('rclpy.node').Node
+Parameter = pytest.importorskip('rclpy.parameter').Parameter
+InvalidParameterTypeException = pytest.importorskip(
+    'rclpy.exceptions',
+).InvalidParameterTypeException
+_messages = pytest.importorskip('ai_interfaces.msg')
+NavigationState = _messages.NavigationState
+SceneObservation = _messages.SceneObservation
+Subtitle = _messages.Subtitle
+
+from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns  # noqa: E402, I100
+from agent_pkg.subtitle_node import SubtitleNode  # noqa: E402
+from agent_pkg.testing.subtitle_input_node import SubtitleInputNode  # noqa: E402
+
+
+def spin_until(executor, predicate, timeout=5.0):
+    """Drive the same context until an observable event arrives."""
+    deadline = time.monotonic() + timeout
+    while not predicate() and time.monotonic() < deadline:
+        executor.spin_once(timeout_sec=0.02)
+    assert predicate(), 'ROS event did not complete before the test deadline'
+
+
+def spin_for(executor, duration):
+    """Allow timers and subscriptions to run for a bounded interval."""
+    deadline = time.monotonic() + duration
+    while time.monotonic() < deadline:
+        executor.spin_once(timeout_sec=0.01)
+
+
+@pytest.fixture
+def ros_subtitles():
+    """Connect the bridge, sample input, and observer in one real ROS context."""
+    context = Context()
+    rclpy.init(context=context)
+    executor = SingleThreadedExecutor(context=context)
+    bridge = SubtitleNode(context=context, parameter_overrides=[
+        Parameter('subtitle_navigation_freshness_sec', value=0.8),
+        Parameter('subtitle_scene_freshness_sec', value=1.8),
+        Parameter('subtitle_max_ttl_sec', value=0.15),
+    ])
+    sender = SubtitleInputNode(context=context)
+    observer = Node('subtitle_test_observer', context=context)
+    captions = []
+    states = []
+    scenes = []
+    observer.create_subscription(Subtitle, '/vr/subtitle', captions.append, 10)
+    observer.create_subscription(NavigationState, '/robot/navigation_state', states.append, 10)
+    observer.create_subscription(SceneObservation, '/vlm/scene', scenes.append, 10)
+    nodes = (bridge, sender, observer)
+    for node in nodes:
+        executor.add_node(node)
+    try:
+        spin_until(executor, lambda: (
+            sender._navigation_publisher.get_subscription_count() >= 2
+            and sender._scene_publisher.get_subscription_count() >= 2
+            and bridge._publisher.get_subscription_count() >= 1
+        ))
+        yield executor, bridge, sender, captions, states, scenes
+    finally:
+        for node in nodes:
+            executor.remove_node(node)
+            node.destroy_node()
+        executor.shutdown()
+        context.shutdown()
+
+
+def test_actual_messages_capture_clock_dedup_fallback_and_clear(ros_subtitles):
+    executor, bridge, sender, captions, states, scenes = ros_subtitles
+    assert sender.publish_scene('ภาพเก่า', old=True)
+    spin_until(executor, lambda: len(scenes) == 1)
+    spin_for(executor, 0.1)
+    assert timestamp_ns(scenes[0].generated_at) - timestamp_ns(
+        scenes[0].header.stamp,
+    ) == 30 * NANOSECONDS
+    assert not captions
+
+    assert sender.publish_scene('เห็นคนอยู่ด้านหน้า')
+    spin_until(executor, lambda: len(captions) == 1)
+    assert captions[-1].text == 'เห็นคนอยู่ด้านหน้า'
+    assert captions[-1].request_id == ''
+    assert captions[-1].observation_id == scenes[-1].observation_id
+    assert 0 < timestamp_ns(captions[-1].ttl) <= 150_000_000
+
+    assert sender.publish_navigation('NAVIGATING', 'booth_09')
+    spin_until(executor, lambda: len(captions) == 2 and len(states) == 1)
+    combined = captions[-1]
+    assert combined.text == 'กำลังนำทางไปบูธวิทยาการคอมพิวเตอร์ · เห็นคนอยู่ด้านหน้า'
+    assert combined.request_id == states[-1].request_id
+    assert combined.observation_id == scenes[-1].observation_id
+    expiry_ns = timestamp_ns(combined.stamp) + timestamp_ns(combined.ttl)
+    assert expiry_ns <= timestamp_ns(states[-1].stamp) + 800_000_000
+    assert expiry_ns <= timestamp_ns(scenes[-1].header.stamp) + 1_800_000_000
+
+    spin_for(executor, 0.2)
+    assert sender.publish_navigation('NAVIGATING', 'booth_09')
+    assert sender.publish_scene('เห็นคนอยู่ด้านหน้า')
+    spin_until(executor, lambda: len(states) == 2 and len(scenes) == 3)
+    spin_for(executor, 0.1)
+    assert len(captions) == 2
+    assert states[0].request_id != states[1].request_id
+    assert timestamp_ns(states[1].stamp) > timestamp_ns(states[0].stamp)
+    assert scenes[1].observation_id != scenes[2].observation_id
+    spin_until(executor, lambda: len(captions) == 3)
+    assert captions[-1].text == 'เห็นคนอยู่ด้านหน้า'
+    assert captions[-1].request_id == ''
+    assert captions[-1].observation_id == scenes[-1].observation_id
+    spin_until(executor, lambda: len(captions) == 4)
+    assert captions[-1].text == ''
+    assert timestamp_ns(captions[-1].ttl) == 0
+    assert captions[-1].request_id == captions[-1].observation_id == ''
+    spin_for(executor, 0.15)
+    assert len(captions) == 4
+
+
+def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles):
+    executor, bridge, sender, captions, states, scenes = ros_subtitles
+    assert sender.publish_navigation('READY')
+    spin_until(executor, lambda: len(captions) == 1 and len(states) == 1)
+    for sec, nanosec in (
+        (states[0].stamp.sec, 1_000_000_000),
+        (-1, 0),
+        (states[0].stamp.sec + 100, 0),
+        (states[0].stamp.sec, states[0].stamp.nanosec),
+    ):
+        message = NavigationState()
+        message.stamp.sec = sec
+        message.stamp.nanosec = nanosec
+        message.phase = 'FAILED'
+        sender._navigation_publisher.publish(message)
+    scene = SceneObservation()
+    scene.header.stamp.nanosec = 1_000_000_000
+    scene.generated_at = sender.get_clock().now().to_msg()
+    scene.description = 'ภาพผิด'
+    sender._scene_publisher.publish(scene)
+    spin_until(executor, lambda: len(states) == 5 and len(scenes) == 1)
+    spin_for(executor, 0.1)
+    assert [caption.text for caption in captions] == ['พร้อมนำทาง']
+
+
+def test_interactive_commands_publish_once_and_validate_inputs(ros_subtitles):
+    executor, bridge, sender, captions, states, scenes = ros_subtitles
+    assert sender.handle_line('')
+    assert sender.handle_line('  ')
+    assert sender.handle_line('/help')
+    assert sender.handle_line('/nav')
+    assert sender.handle_line('/nav UNKNOWN_PHASE')
+    assert sender.handle_line('/nav NAVIGATING invented')
+    assert sender.handle_line('/nav NAVIGATING')
+    assert sender.handle_line('/nav HOME booth_09')
+    assert sender.handle_line('/old')
+    assert sender.handle_line('/unknown')
+    spin_for(executor, 0.1)
+    assert states == scenes == captions == []
+    for command in (
+        '/nav NAVIGATING booth_09', '/nav ARRIVED booth_09',
+        '/nav RETURNING_HOME', '/nav HOME',
+    ):
+        assert sender.handle_line(command)
+    spin_until(executor, lambda: len(states) == 4)
+    assert [state.phase for state in states] == [
+        'NAVIGATING', 'ARRIVED', 'RETURNING_HOME', 'HOME',
+    ]
+    assert len({state.request_id for state in states[:3]}) == 3
+    assert states[-1].request_id == states[-1].destination_id == ''
+    assert states[-1].ready_for_goal
+    spin_for(executor, 0.1)
+    assert len(states) == 4
+    assert sender.handle_line('เห็นคนอยู่ด้านหน้า')
+    assert sender.handle_line('/old ภาพก่อนหน้านี้')
+    spin_until(executor, lambda: len(scenes) == 2)
+    assert [scene.description for scene in scenes] == ['เห็นคนอยู่ด้านหน้า', 'ภาพก่อนหน้านี้']
+    assert scenes[0].observation_id != scenes[1].observation_id
+    assert sender.handle_line('/quit') is False
+
+
+@pytest.mark.parametrize('name', [
+    'subtitle_navigation_freshness_sec', 'subtitle_scene_freshness_sec',
+    'subtitle_max_ttl_sec',
+])
+@pytest.mark.parametrize('value', [0.0, -1.0, float('inf'), float('nan'), True, 'invalid'])
+def test_subtitle_parameters_reject_nonpositive_nonfinite_and_wrong_types(name, value):
+    context = Context()
+    rclpy.init(context=context)
+    try:
+        with pytest.raises((ValueError, InvalidParameterTypeException)):
+            SubtitleNode(context=context, parameter_overrides=[Parameter(name, value=value)])
+    finally:
+        context.shutdown()

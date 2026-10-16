@@ -1,12 +1,14 @@
 # ภาพรวมการทำงาน
 
-ระบบรับข้อความผู้ใช้ แปลงเป็น intent แล้วส่งปลายทางให้ Robot โดยแยกหน้าที่ของแต่ละไฟล์ดังนี้
+ระบบรับข้อความผู้ใช้ แปลงเป็น intent แล้วส่งปลายทางให้ Robot ส่วน subtitle รับสถานะหุ่นกับคำบรรยาย VLM เพื่อสร้างข้อความส่งให้ VR โดยแยกหน้าที่ของแต่ละไฟล์ดังนี้
 
 ```text
 agent_pkg/
 ├── intent_node.py               เชื่อมส่วนต่าง ๆ และจัดการ ROS node
+├── subtitle_node.py             รับสถานะ/ภาพแล้วส่งซับผ่าน ROS
 ├── catalog/
 │   ├── destinations.py          ชื่อบูธ ชื่อเรียก และรหัสปลายทาง
+│   ├── subtitles.py             ประโยคซับตามสถานะหุ่น
 │   └── settings.py              รุ่นโมเดล timeout และค่าตั้งต้นของ node
 ├── intent_logic/
 │   ├── interpreter.py           ตีความข้อความและตรวจคำตอบจาก LLM
@@ -15,12 +17,17 @@ agent_pkg/
 ├── groq/
 │   ├── model.py                 เรียก Groq API
 │   └── prompts.py               system prompt และ prompt สำหรับตีความ
+├── subtitle_logic/
+│   ├── models.py                ชนิดข้อมูลสถานะ ภาพ และซับ
+│   ├── formatting.py            เลือกประโยคและชื่อบูธสำหรับซับ
+│   └── composer.py              เลือกข้อมูลสด จัดการ TTL และกันข้อความซ้ำ
 ├── commands/
 │   └── navigation_action.py     ส่ง Action และอ่านผลจาก Robot
 ├── input/
 │   └── ros_input.py             รับข้อความ ROS และแปลงเป็นข้อมูลภายใน
 └── testing/
     ├── text_input_node.py       พิมพ์ข้อความส่งเข้า intent_node
+    ├── subtitle_input_node.py   ส่งสถานะ/คำบรรยายจำลองเพื่อทดลองซับ
     ├── mock_robot.py            Robot จำลอง
     ├── intent_evaluation.py     ประเมิน intent กับโมเดล
     └── evaluation/              ข้อมูลตัวอย่างสำหรับประเมิน
@@ -31,6 +38,7 @@ agent_pkg/
 ## แก้ตรงไหนเมื่อต้องการเปลี่ยนค่า
 
 - แก้ชื่อบูธ ชื่อเรียก หรือรหัสปลายทางใน `catalog/destinations.py`
+- แก้ประโยคซับตามสถานะใน `catalog/subtitles.py`
 - แก้รุ่นโมเดล timeout หรือค่าตั้งต้นของ node ใน `catalog/settings.py`
 - แก้คำสั่งที่ให้ LLM อ่านใน `groq/prompts.py`
 - แก้วิธีเรียก Groq API ใน `groq/model.py`
@@ -100,7 +108,7 @@ Controller เก็บงานปัจจุบันใน `ActiveRequest` �
 
 ## ใช้อธิบายความคืบหน้ากับอาจารย์
 
-> ตอนนี้แยกส่วนรับส่ง ROS ส่วนจัดการคำขอ และส่วนส่ง Action ออกจากกันแล้ว ระบบแปลงข้อความเป็นปลายทางสองบูธและทดสอบกับ mock Robot ได้ ส่วน QR/session ยังรอเชื่อม Backend และยังต้องทดสอบกับ Robot จริงก่อนใช้งาน
+> ตอนนี้แยกส่วนรับส่ง ROS ส่วนจัดการคำขอ และส่วนส่ง Action ออกจากกันแล้ว ระบบแปลงข้อความเป็นปลายทางสองบูธและทดสอบกับ mock Robot ได้ มีส่วนสร้างซับจากสถานะหุ่นกับคำบรรยาย VLM ที่ทดลองด้วยข้อมูลจำลองได้ ส่วน QR/session และการเชื่อม Robot, VLM, VR จริงยังต้องทดสอบร่วมกับทีม
 
 ชุดทดสอบอัตโนมัติใช้ fake model ตรวจ logic กับ mock ROS ไม่ใช่คะแนนความแม่นยำของ LLM จริง วิธี build และคำสั่งทดลองอยู่ด้านล่าง
 
@@ -211,6 +219,71 @@ The bounded local cache records the last 256 command IDs at the moment a send is
 
 One model worker owns at most one call. Expiring an input does not free its worker slot until that call actually completes. The controller owns request state and polls model and Action futures from the single ROS executor without blocking subscriptions. Shutdown waits for model work before closing the provider client.
 
+## ทดลอง subtitle_node
+
+`subtitle_node` รับ `/robot/navigation_state` และ `/vlm/scene` แล้วส่ง `ai_interfaces/msg/Subtitle` ที่ `/vr/subtitle` รุ่นนี้ใช้ประโยคตามสถานะร่วมกับคำบรรยายที่ VLM ส่งมา จึงไม่ต้องเรียก Groq เพิ่ม ตัว node ทำงานแยกจาก `intent_node`
+
+ตั้ง environment ตามหัวข้อ Build and environment ในทุก terminal ใช้ domain สำหรับทดสอบเดียวกัน แล้วเปิดสาม terminal ตัวอย่างนี้ให้อายุสถานะหุ่น 10 วินาทีเพื่อมีเวลาพิมพ์ข้อมูลจำลอง ค่าตั้งต้นจริงคือ 2 วินาที
+
+Terminal แรก เปิดตัวสร้างซับ
+
+```bash
+ros2 run agent_pkg subtitle_node --ros-args \
+  -p subtitle_navigation_freshness_sec:=10.0
+```
+
+Terminal ที่สอง ดูข้อความขาออกแทน VR
+
+```bash
+ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle
+```
+
+Terminal ที่สาม เปิดตัวส่งข้อมูลจำลอง ไม่ต้องเปิด Robot, VLM หรือ intent_node
+
+```bash
+stty iutf8
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+export PYTHONUTF8=1
+ros2 run agent_pkg subtitle_input_node
+```
+
+ลองพิมพ์ตามนี้ทีละบรรทัด โดยส่งคำบรรยายต่อจากสถานะภายใน 10 วินาที
+
+```text
+/nav NAVIGATING booth_09
+เห็นคนอยู่ด้านหน้า
+/nav ARRIVED booth_09
+/nav RETURNING_HOME
+/nav HOME
+/old ภาพเก่าที่ไม่ควรนำมาแสดง
+```
+
+จะเห็นข้อความเช่น `กำลังนำทางไปบูธวิทยาการคอมพิวเตอร์` และข้อความที่รวมคำบรรยายภาพ `/old` ส่งเวลาถ่ายภาพเก่าเพื่อทดลองการข้ามข้อมูลหมดอายุ ใช้ `/help` ดูคำสั่งและ `/quit` เพื่อออก ตัวส่งจำลองส่งข้อมูลแต่ละครั้งเพียงครั้งเดียว เมื่อหยุดส่งและข้อมูลหมดอายุ node จะส่งข้อความว่างกับ TTL ศูนย์เพื่อล้างซับ
+
+แก้ประโยคได้ใน `catalog/subtitles.py` ชื่อบูธใช้ `catalog/destinations.py` เดิม ส่วน `SubtitleComposer` ใน `subtitle_logic/composer.py` เป็นผู้เก็บข้อมูลล่าสุด ตรวจอายุ จำข้อความเดิม และสร้างผล `Caption` ตัว node ดูแลการแปลง message กับการ publish เท่านั้น
+
+ถ้าจะเริ่มอ่านโค้ด subtitle ให้ไล่ตามหน้าที่นี้
+
+| ไฟล์ | สิ่งที่อ่านได้จากไฟล์นั้น |
+| --- | --- |
+| `subtitle_logic/models.py` | `NavigationSnapshot`, `SceneSnapshot`, `Caption` เก็บข้อมูลอะไรบ้าง |
+| `subtitle_logic/formatting.py` | `format_navigation()` เลือกประโยคและชื่อปลายทางอย่างไร |
+| `subtitle_logic/composer.py` | `_compose()` เลือกข้อมูลสดและคำนวณ TTL ส่วน `tick()` คืนเฉพาะข้อความที่เปลี่ยน |
+| `subtitle_node.py` | `_create_composer()` ตั้งค่าระยะเวลา ส่วน constructor เชื่อม publisher, subscriptions และ timer |
+
+ใช้คลาสกับส่วนที่ต้องเก็บสถานะ ได้แก่ composer และ ROS node ส่วนการจัดข้อความเป็นฟังก์ชันที่รับข้อมูลแล้วคืนข้อความ ชนิดข้อมูลแยกเป็น dataclass เพื่อให้อ่าน field ได้ตรง ๆ ตัวส่งทดลองยังอยู่ใน `testing/subtitle_input_node.py`
+
+| ROS parameter | ค่าตั้งต้น | ความหมาย |
+| --- | --- | --- |
+| `subtitle_navigation_freshness_sec` | 2.0 | อายุสูงสุดของสถานะ Robot |
+| `subtitle_scene_freshness_sec` | 10.0 | อายุสูงสุดนับจากเวลาถ่ายภาพ |
+| `subtitle_max_ttl_sec` | 3.0 | เวลาแสดงซับสูงสุดต่อข้อความ |
+
+TTL จริงจะสั้นลงตามอายุคงเหลือของแหล่งข้อมูลที่ใช้ และไม่ใช่ deadline สำหรับเริ่มเดินทางของ Backend เมื่อข้อมูลแหล่งหนึ่งเก่า จะใช้เฉพาะอีกแหล่งที่ยังสดได้ `generated_at` ของ VLM ไม่ได้ต่ออายุภาพเก่า ต้องปรับอายุภาพให้เหมาะกับความเร็ว VLM จริงตอนเชื่อมระบบ
+
+ข้อความเดิมจะไม่ส่งซ้ำ แม้มี heartbeat หรือรหัสอ้างอิงใหม่ ดังนั้น VR อาจล้างข้อความตาม TTL ขณะที่ Robot ยังส่งสถานะเดิมอยู่ ตามข้อตกลงปัจจุบันข้อความเดิมจะไม่ถูกต่ออายุอัตโนมัติ ฝั่ง VR ต้องล้างเมื่อถึง `stamp + ttl` และทิ้งข้อความเก่าหรือหมดอายุด้วยตนเอง การ echo topic ตรวจการรับส่งได้ ส่วนการแสดงบน VR จริงยังต้องทดสอบร่วมกับเพื่อน
+
 ## Offline verification and evaluation
 
 ตรวจส่วนจัดการคำขอแยกได้โดยไม่ต้องเปิด ROS หรือเรียก API
@@ -225,16 +298,7 @@ After sourcing the environment above, run the behavior suite without credentials
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider \
-  src/agent_pkg/test/test_catalog.py \
-  src/agent_pkg/test/test_intent.py \
-  src/agent_pkg/test/test_intent_boundaries.py \
-  src/agent_pkg/test/test_groq_intent_model.py \
-  src/agent_pkg/test/test_intent_controller.py \
-  src/agent_pkg/test/test_navigation_action.py \
-  src/agent_pkg/test/test_intent_node.py \
-  src/agent_pkg/test/test_mock_action_integration.py \
-  src/agent_pkg/test/test_intent_evaluation.py \
-  src/agent_pkg/test/test_text_input_node.py
+  -m 'not linter' src/agent_pkg/test
 ```
 
 The integration test runs real ROS publishers, generated messages, and Actions in one process with an injected offline model. It checks interpretation without Robot or Action server, dispatch gates, advancing heartbeats during navigation, explicit return-home, and standard cancel. It does not verify a cross-PC link, a real model's accuracy, Nav2, or physical movement. The package's original ament lint tests remain available separately.
