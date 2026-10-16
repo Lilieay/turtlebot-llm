@@ -52,3 +52,6 @@ huggingface/
 build-colcon/
 install-colcon/
 log-colcon/
+
+# Local camera experiments may contain private API keys and captured images
+/src/VLM-test/
