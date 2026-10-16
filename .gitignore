@@ -47,3 +47,8 @@ huggingface/
 *.tmp
 *.swp
 *~
+
+.audit
+build-colcon/
+install-colcon/
+log-colcon/

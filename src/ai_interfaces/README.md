@@ -10,8 +10,7 @@ ai_interfaces/
 │   ├── UserRequest.msg
 │   ├── NavigationState.msg
 │   ├── SceneObservation.msg
-│   ├── Subtitle.msg
-│   └── HighLevel.msg          # prototype เดิม
+│   └── Subtitle.msg
 ├── action/GuideToDestination.action
 ├── CMakeLists.txt             # รายการ interface ที่สร้างและ dependencies
 ├── package.xml               # ข้อมูลแพ็กเกจและ dependencies
@@ -25,7 +24,6 @@ ai_interfaces/
 | `SceneObservation.msg` | VLM → `subtitle_node` | `/vlm/scene` |
 | `Subtitle.msg` | `subtitle_node` → VR หรือ adapter | `/vr/subtitle` |
 | `GuideToDestination.action` | `intent_node` เป็น client, Robot เป็น server | `/guide/navigate` |
-| `HighLevel.msg` | `agent_node` → ผู้รับเดิม | `/agent/output` เฉพาะ prototype |
 
 ชนิดเต็มใช้ `ai_interfaces/msg/UserRequest` หรือ `ai_interfaces/action/GuideToDestination` ชื่อช่องทางอยู่ในการตั้งค่า node ไม่ได้ถูกกำหนดโดยไฟล์ interface
 
@@ -115,15 +113,6 @@ distance_remaining_m: 2.4
 ```
 
 Robot ปฏิเสธ Goal เมื่อถึงหรือเลย `valid_until` ค่า `error_code: 0` หมายถึงไม่มีข้อผิดพลาด ต้องอ่าน terminal status ของ Action ร่วมด้วย การยกเลิกใช้กลไก cancel ของ Action โดยไม่ต้องสร้าง `Cancel.msg` เพิ่ม รหัส error อื่นให้ทีม Robot ระบุร่วมกัน
-
-### HighLevel.msg
-
-เก็บไว้เพราะ `agent_node` กับ `input_node` เดิมยังใช้งาน แผนใหม่ใช้ `GuideToDestination` ส่งงานให้ Robot
-
-```yaml
-command: GO_TO
-destination: booth_09
-```
 
 ## สิ่งที่ยังต้องตกลงเพิ่ม
 

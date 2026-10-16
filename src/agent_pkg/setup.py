@@ -6,10 +6,11 @@ setup(
     name=package_name,
     version='0.0.0',
     packages=find_packages(exclude=['test']),
+    package_data={'agent_pkg.testing.evaluation': ['*.json']},
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
-        ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name, ['package.xml', 'README.md']),
     ],
     install_requires=[
         'setuptools',
@@ -29,8 +30,10 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'agent_node = agent_pkg.agent_node:main',
-            'input_node = agent_pkg.input_node:main'
+            'intent_node = agent_pkg.intent_node:main',
+            'mock_robot = agent_pkg.testing.mock_robot:main',
+            'intent_evaluate = agent_pkg.testing.intent_evaluation:main',
+            'text_input_node = agent_pkg.testing.text_input_node:main',
         ],
     },
 )

@@ -13,7 +13,6 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
-  "msg/HighLevel.msg"
   "msg/UserRequest.msg"
   "msg/NavigationState.msg"
   "msg/SceneObservation.msg"

@@ -1,0 +1,47 @@
+[
+  {
+    "text": "พาไปบูธคอม",
+    "kind": "navigate",
+    "destination": "computer_science"
+  },
+  {
+    "text": "ขอไปบูธคณิตศาสตร์และสถิติ",
+    "kind": "navigate",
+    "destination": "math_statistics"
+  },
+  {
+    "text": "ไป CS หน่อย",
+    "kind": "navigate",
+    "destination": "computer_science"
+  },
+  {
+    "text": "ไปบูธ 10",
+    "kind": "navigate",
+    "destination": "math_statistics"
+  },
+  {
+    "text": "ไม่ไปคอม ขอไปคณิต",
+    "kind": "navigate",
+    "destination": "math_statistics"
+  },
+  {
+    "text": "พาไปบูธหน่อย",
+    "kind": "clarify"
+  },
+  {
+    "text": "พาไปคอมแล้วไปคณิต",
+    "kind": "clarify"
+  },
+  {
+    "text": "พาไปโรงอาหาร",
+    "kind": "unsupported"
+  },
+  {
+    "text": "เล่าเรื่องตลกให้ฟัง",
+    "kind": "unsupported"
+  },
+  {
+    "text": "กลับ start",
+    "kind": "unsupported"
+  }
+]

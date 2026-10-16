@@ -1,0 +1,639 @@
+"""Exercise request workflow without ROS, generated messages, or providers."""
+
+from concurrent.futures import Future
+from threading import Event, Thread
+from types import SimpleNamespace
+
+from agent_pkg.intent_logic.controller import IntentController, Phase
+from agent_pkg.intent_logic.policy import Request, RobotState
+import pytest
+
+
+class FakeModel:
+    """A deterministic, optionally blocked model call."""
+
+    def __init__(self, response=None, gate=None):
+        self.response = response or (
+            '{"kind":"navigate","destination":"computer_science"}'
+        )
+        self.gate = gate
+        self.started = Event()
+        self.calls = []
+        self.closed = 0
+
+    def complete(self, prompt):
+        self.calls.append(prompt)
+        self.started.set()
+        if self.gate is not None:
+            assert self.gate.wait(5)
+        return self.response
+
+    def close(self):
+        self.closed += 1
+
+
+class FakeNavigation:
+    """Expose opaque futures with the controller's transport contract."""
+
+    def __init__(self):
+        self.ready = True
+        self.sent = []
+        self.goal_future = Future()
+        self.send_error = None
+        self.decoded = []
+
+    def server_is_ready(self):
+        return self.ready
+
+    def send(self, request, destination):
+        self.sent.append((request, destination))
+        if self.send_error is not None:
+            raise self.send_error
+        return self.goal_future
+
+    def receive_goal(self, future):
+        self.decoded.append('goal')
+        return future.result()
+
+    def receive_result(self, future):
+        self.decoded.append('result')
+        return future.result()
+
+
+class FakeLogger:
+    """Record the controller's externally visible outcomes."""
+
+    def __init__(self):
+        self.messages = []
+
+    def info(self, message):
+        self.messages.append(('info', message))
+
+    def warning(self, message):
+        self.messages.append(('warning', message))
+
+    def error(self, message):
+        self.messages.append(('error', message))
+
+
+@pytest.fixture
+def make_controller():
+    created = []
+
+    def make(model=None, *, ready_state=True):
+        model = model or FakeModel()
+        navigation = FakeNavigation()
+        clock = SimpleNamespace(now_ns=10_000_000_000, elapsed=100.0)
+        controller = IntentController(
+            model=model, navigation=navigation, now_ns=lambda: clock.now_ns,
+            logger=FakeLogger(), freshness_ns=2_000_000_000,
+            response_timeout=5.0, result_timeout=60.0,
+            monotonic=lambda: clock.elapsed,
+        )
+        created.append((controller, model))
+        if ready_state:
+            publish_ready(controller, clock.now_ns)
+        return controller, navigation, clock
+
+    yield make
+    for controller, model in created:
+        if model.gate is not None:
+            model.gate.set()
+        controller.close()
+
+
+def publish_ready(controller, stamp_ns, *, phase='HOME', ready=True, error=0):
+    controller.receive_navigation_state(RobotState(stamp_ns, phase, ready, error))
+
+
+def user_request(
+    request_id='request-1', deadline_ns=20_000_000_000, *, text='พาไปบูธคอม',
+):
+    return Request(
+        request_id, 'mock-session-without-authority', text, deadline_ns,
+    )
+
+
+def finish_inference(controller):
+    controller._active.inference.result(timeout=2)
+    controller.poll()
+
+
+def test_repeated_clarification_id_is_interpreted_each_time(make_controller):
+    model = FakeModel('{"kind":"clarify","question":"บูธไหน"}')
+    controller, navigation, _ = make_controller(model)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active is None
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert len(model.calls) == 2
+    assert len([
+        message for level, message in controller._logger.messages
+        if message.startswith('Intent outcome: Clarify(')
+    ]) == 2
+    assert navigation.sent == []
+
+
+def test_expired_inference_stays_busy_until_worker_finishes(make_controller):
+    gate = Event()
+    model = FakeModel(gate=gate)
+    controller, navigation, clock = make_controller(model)
+    controller.receive_request(user_request())
+    assert model.started.wait(2)
+    clock.now_ns = 30_000_000_000
+    controller.poll()
+    controller.receive_request(user_request('busy-id', deadline_ns=40_000_000_000))
+    assert len(model.calls) == 1
+    assert 'busy-id' not in controller._sent_request_ids
+    assert controller._active is not None
+    gate.set()
+    finish_inference(controller)
+    assert controller._active is None
+    assert navigation.sent == []
+
+
+@pytest.mark.parametrize('state', [
+    ('ARRIVED', True, 0),
+    ('HOME', False, 0),
+    ('READY', True, 1),
+])
+def test_incoherent_ready_state_blocks_only_dispatch(make_controller, state):
+    controller, navigation, clock = make_controller()
+    clock.now_ns += 1
+    publish_ready(controller, clock.now_ns, phase=state[0], ready=state[1], error=state[2])
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active is None
+    assert len(controller._model.calls) == 1
+    assert navigation.sent == []
+    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+    assert controller._logger.messages[-1] == (
+        'warning', 'Dispatch blocked by Robot readiness or server',
+    )
+
+
+def test_server_unavailable_blocks_only_dispatch(make_controller):
+    controller, navigation, _ = make_controller()
+    navigation.ready = False
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert len(controller._model.calls) == 1
+    assert controller._active is None
+    assert navigation.sent == []
+    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+
+
+def test_no_robot_state_still_interprets_and_logs_navigation(make_controller):
+    controller, navigation, _ = make_controller(ready_state=False)
+    navigation.ready = False
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert len(controller._model.calls) == 1
+    assert controller._active is None
+    assert navigation.sent == []
+    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+
+
+def test_replayed_or_future_readiness_cannot_refresh_source_age(make_controller):
+    controller, navigation, clock = make_controller()
+    clock.now_ns = 15_000_000_000
+    publish_ready(controller, 10_000_000_000)
+    publish_ready(controller, 16_000_000_000)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active is None
+    assert len(controller._model.calls) == 1
+    assert navigation.sent == []
+    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+
+
+def test_robot_becoming_stale_during_model_work_blocks_dispatch(make_controller):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request())
+    clock.now_ns += 3_000_000_000
+    finish_inference(controller)
+    assert navigation.sent == []
+    assert controller._active is None
+
+
+def test_busy_rejection_does_not_consume_dedup_id(make_controller):
+    model = FakeModel('{"kind":"clarify","question":"บูธไหน"}')
+    controller, _, _ = make_controller(model)
+    controller.receive_request(user_request())
+    controller.receive_request(user_request('retry-after-busy'))
+    finish_inference(controller)
+    controller.receive_request(user_request('retry-after-busy'))
+    finish_inference(controller)
+    assert len(model.calls) == 2
+
+
+def test_unknown_send_blocks_without_retry_even_after_new_readiness(make_controller):
+    controller, navigation, clock = make_controller()
+    navigation.send_error = RuntimeError('acceptance unknown')
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active.phase is Phase.UNCERTAIN
+    clock.now_ns += 1
+    publish_ready(controller, clock.now_ns)
+    controller.receive_request(user_request('another'))
+    controller.poll()
+    assert len(navigation.sent) == 1
+    assert len(controller._model.calls) == 1
+
+
+def test_watchdog_keeps_slot_then_late_rejection_requires_new_readiness(make_controller):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    clock.elapsed += 6.0
+    controller.poll()
+    assert controller._active.phase is Phase.UNCERTAIN
+    assert controller._logger.messages[-1] == (
+        'error', 'Goal acceptance watchdog expired; blocked, no automatic retry',
+    )
+    clock.now_ns += 1
+    publish_ready(controller, clock.now_ns)
+    controller.receive_request(user_request('another'))
+    assert len(navigation.sent) == 1
+    navigation.goal_future.set_result(None)
+    controller.poll()
+    assert controller._active is None
+    controller.receive_request(user_request('another'))
+    finish_inference(controller)
+    assert len(controller._model.calls) == 2
+    assert len(navigation.sent) == 1
+    assert controller._active is None
+    clock.now_ns += 1
+    publish_ready(controller, clock.now_ns)
+    navigation.goal_future = Future()
+    controller.receive_request(user_request('another'))
+    finish_inference(controller)
+    assert len(controller._model.calls) == 3
+    assert len(navigation.sent) == 2
+    assert controller._active.phase is Phase.SENDING
+
+
+def test_start_deadline_does_not_end_an_accepted_trip(make_controller):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request(deadline_ns=11_000_000_000))
+    finish_inference(controller)
+    result_future = Future()
+    navigation.goal_future.set_result(result_future)
+    controller.poll()
+    clock.now_ns = 30_000_000_000
+    controller.poll()
+    assert controller._active.phase is Phase.RUNNING
+    assert len(navigation.sent) == 1
+    result_future.set_result(SimpleNamespace(
+        terminal=True, status=4, error_code=0,
+    ))
+    controller.poll()
+    assert controller._active is None
+
+
+def test_result_watchdog_can_observe_late_known_terminal_without_resend(make_controller):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    result_future = Future()
+    navigation.goal_future.set_result(result_future)
+    controller.poll()
+    clock.elapsed += 61.0
+    controller.poll()
+    assert controller._active.phase is Phase.UNCERTAIN
+    assert controller._logger.messages[-1] == (
+        'error', 'Navigation result watchdog expired; blocked, no automatic retry',
+    )
+    result_future.set_result(SimpleNamespace(
+        terminal=True, status=6, error_code=0,
+    ))
+    controller.poll()
+    assert controller._active is None
+    assert len(navigation.sent) == 1
+
+
+@pytest.mark.parametrize('error_type', [TimeoutError, PermissionError, IndexError])
+def test_model_exception_logs_class_without_provider_error_text(
+    make_controller, monkeypatch, error_type,
+):
+    model = FakeModel()
+    secret = 'api_key=private-provider-token'
+
+    def fail(prompt):
+        model.calls.append(prompt)
+        raise error_type(secret)
+
+    monkeypatch.setattr(model, 'complete', fail)
+    controller, navigation, _ = make_controller(model)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active is None
+    assert navigation.sent == []
+    assert len(model.calls) == 1
+    assert controller._logger.messages[-1] == (
+        'info',
+        "Intent outcome: Failed(code='model_error', "
+        f"exception_type='{error_type.__name__}')",
+    )
+    assert secret not in repr(controller._logger.messages)
+
+
+@pytest.mark.parametrize('stage,expected', [
+    ('worker', 'Intent worker failed (IndexError)'),
+    ('send', 'Goal send failed with unknown acceptance (IndexError)'),
+    ('goal', 'Goal response failed with unknown outcome (IndexError)'),
+    ('result', 'Action result failed with unknown outcome (IndexError)'),
+])
+def test_caught_exception_logs_class_without_transport_error_text(
+    make_controller, monkeypatch, stage, expected,
+):
+    controller, navigation, _ = make_controller()
+    secret = 'api_key=private-transport-token'
+    error = IndexError(secret)
+    if stage == 'worker':
+        failed_future = Future()
+        failed_future.set_exception(error)
+        monkeypatch.setattr(controller._worker, 'submit', lambda *_: failed_future)
+    elif stage == 'send':
+        navigation.send_error = error
+    controller.receive_request(user_request())
+    if stage == 'worker':
+        controller.poll()
+    else:
+        finish_inference(controller)
+        if stage == 'goal':
+            navigation.goal_future.set_exception(error)
+            controller.poll()
+        elif stage == 'result':
+            result_future = Future()
+            navigation.goal_future.set_result(result_future)
+            controller.poll()
+            result_future.set_exception(error)
+            controller.poll()
+    if stage == 'worker':
+        assert controller._active is None
+        assert navigation.sent == []
+        assert controller._logger.messages[-1] == ('error', expected)
+    else:
+        assert controller._active.phase is Phase.UNCERTAIN
+        assert len(navigation.sent) == 1
+        assert controller._logger.messages[-1] == (
+            'error', expected + '; blocked, no automatic retry',
+        )
+    assert secret not in repr(controller._logger.messages)
+
+
+@pytest.mark.parametrize('stage,wait,expected', [
+    ('goal', 6.0, 'Goal response failed with unknown outcome (PermissionError)'),
+    ('result', 61.0, 'Action result failed with unknown outcome (PermissionError)'),
+])
+def test_late_transport_exception_after_watchdog_logs_once(
+    make_controller, stage, wait, expected,
+):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    failed_future = navigation.goal_future
+    if stage == 'result':
+        failed_future = Future()
+        navigation.goal_future.set_result(failed_future)
+        controller.poll()
+    clock.elapsed += wait
+    controller.poll()
+    assert controller._active.phase is Phase.UNCERTAIN
+    secret = 'api_key=late-transport-token'
+    failed_future.set_exception(PermissionError(secret))
+    controller.poll()
+    assert controller._active.phase is Phase.UNCERTAIN
+    assert controller._logger.messages[-1] == (
+        'error', expected + '; blocked, no automatic retry',
+    )
+    errors = [message for level, message in controller._logger.messages if level == 'error']
+    assert len(errors) == 2
+    controller.poll()
+    controller.poll()
+    assert [
+        message for level, message in controller._logger.messages if level == 'error'
+    ] == errors
+    assert len(navigation.sent) == 1
+    assert secret not in repr(controller._logger.messages)
+
+
+@pytest.mark.parametrize('candidate', [
+    Request('', 's', 'คอม', 20_000_000_000),
+    Request(' \t', 's', 'คอม', 20_000_000_000),
+    Request('id', 's', 'คอม', 10_000_000_000),
+])
+def test_invalid_command_metadata_blocks_only_dispatch(make_controller, candidate):
+    controller, navigation, _ = make_controller()
+    controller.receive_request(candidate)
+    finish_inference(controller)
+    assert len(controller._model.calls) == 1
+    assert controller._active is None
+    assert navigation.sent == []
+    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+    assert controller._logger.messages[-1] == (
+        'warning', 'Dispatch blocked by invalid or expired command',
+    )
+
+
+@pytest.mark.parametrize('response,outcome', [
+    ('{"kind":"clarify","question":"บูธไหน"}', 'Clarify'),
+    ('{"kind":"unsupported","explanation":"นำทางได้เฉพาะบูธ"}', 'Unsupported'),
+    ('not json', 'Failed'),
+])
+def test_non_navigation_works_without_robot_or_valid_command_metadata(
+    make_controller, response, outcome,
+):
+    model = FakeModel(response)
+    controller, navigation, _ = make_controller(model, ready_state=False)
+    navigation.ready = False
+    controller.receive_request(user_request('', deadline_ns=1))
+    finish_inference(controller)
+    assert len(model.calls) == 1
+    assert controller._active is None
+    assert navigation.sent == []
+    assert controller._logger.messages[-1][1].startswith(f'Intent outcome: {outcome}(')
+
+
+@pytest.mark.parametrize('text,outcome', [
+    (' \t', 'Clarify'),
+    ('x' * 4097, 'Failed'),
+    (None, 'Failed'),
+])
+def test_interpreter_handles_invalid_text_without_model_work(
+    make_controller, text, outcome,
+):
+    controller, navigation, _ = make_controller(ready_state=False)
+    controller.receive_request(user_request('', deadline_ns=1, text=text))
+    finish_inference(controller)
+    assert controller._model.calls == []
+    assert controller._active is None
+    assert navigation.sent == []
+    assert controller._logger.messages[-1][1].startswith(f'Intent outcome: {outcome}(')
+
+
+@pytest.mark.parametrize('request_id', ['x' * 129, ' request with spaces '])
+def test_opaque_nonblank_command_ids_are_sent_unchanged(make_controller, request_id):
+    controller, navigation, _ = make_controller()
+    controller.receive_request(user_request(request_id))
+    finish_inference(controller)
+    assert len(controller._model.calls) == 1
+    assert navigation.sent[0][0].request_id == request_id
+    assert controller._logger.messages[-1][1].startswith('Intent outcome: Navigate(')
+
+
+def test_blocked_navigation_id_can_be_sent_after_robot_becomes_ready(make_controller):
+    controller, navigation, clock = make_controller(ready_state=False)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert navigation.sent == []
+    publish_ready(controller, clock.now_ns)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert len(controller._model.calls) == 2
+    assert len(navigation.sent) == 1
+
+
+def test_sent_id_is_interpreted_again_without_another_action(make_controller):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    navigation.goal_future.set_result(None)
+    controller.poll()
+    clock.now_ns += 1
+    publish_ready(controller, clock.now_ns)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert len(controller._model.calls) == 2
+    assert len(navigation.sent) == 1
+    assert controller._active is None
+    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+    assert controller._logger.messages[-1] == (
+        'warning', 'Dispatch blocked by duplicate request ID',
+    )
+
+
+def test_deadline_at_inference_completion_prevents_dispatch(make_controller):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request(deadline_ns=11_000_000_000))
+    clock.now_ns = 11_000_000_000
+    finish_inference(controller)
+    assert controller._active is None
+    assert navigation.sent == []
+
+
+def test_server_disappearing_during_inference_prevents_dispatch(make_controller):
+    controller, navigation, _ = make_controller()
+    controller.receive_request(user_request())
+    navigation.ready = False
+    finish_inference(controller)
+    assert controller._active is None
+    assert navigation.sent == []
+
+
+def test_completed_goal_and_result_advance_one_stage_per_tick_before_watchdog(make_controller):
+    controller, navigation, clock = make_controller()
+    result_future = Future()
+    result_future.set_result(SimpleNamespace(terminal=True, status=4, error_code=0))
+    navigation.goal_future.set_result(result_future)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active.phase is Phase.SENDING
+    assert navigation.decoded == []
+    clock.elapsed += 1000.0
+    controller.poll()
+    assert controller._active.phase is Phase.RUNNING
+    assert navigation.decoded == ['goal']
+    clock.elapsed += 1000.0
+    controller.poll()
+    assert controller._active is None
+    assert navigation.decoded == ['goal', 'result']
+
+
+def test_late_goal_acceptance_after_watchdog_still_observes_result(make_controller):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    clock.elapsed += 6.0
+    controller.poll()
+    assert controller._active.phase is Phase.UNCERTAIN
+    result_future = Future()
+    navigation.goal_future.set_result(result_future)
+    controller.poll()
+    assert controller._active.phase is Phase.RUNNING
+    result_future.set_result(SimpleNamespace(terminal=True, status=4, error_code=7))
+    controller.poll()
+    assert controller._active is None
+    assert len(navigation.sent) == 1
+    assert ('info', 'Action terminal status=4 error_code=7') in controller._logger.messages
+
+
+@pytest.mark.parametrize('failure', ['goal', 'result', 'nonterminal'])
+def test_unknown_outcome_keeps_slot_without_automatic_retry(make_controller, failure):
+    controller, navigation, clock = make_controller()
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    if failure == 'goal':
+        navigation.goal_future.set_exception(RuntimeError('unknown acceptance'))
+    else:
+        result_future = Future()
+        navigation.goal_future.set_result(result_future)
+        controller.poll()
+        if failure == 'result':
+            result_future.set_exception(RuntimeError('unknown result'))
+        else:
+            result_future.set_result(SimpleNamespace(terminal=False, status=2, error_code=0))
+    controller.poll()
+    assert controller._active.phase is Phase.UNCERTAIN
+    clock.now_ns += 1
+    publish_ready(controller, clock.now_ns)
+    controller.receive_request(user_request('do-not-retry'))
+    controller.poll()
+    assert len(controller._model.calls) == 1
+    assert len(navigation.sent) == 1
+
+
+def test_dedup_retains_the_last_256_sent_ids(make_controller):
+    controller, navigation, clock = make_controller()
+    for index in range(257):
+        navigation.goal_future = Future()
+        controller.receive_request(user_request(f'request-{index}'))
+        finish_inference(controller)
+        navigation.goal_future.set_result(None)
+        controller.poll()
+        clock.now_ns += 1
+        publish_ready(controller, clock.now_ns)
+    assert len(navigation.sent) == 257
+    controller.receive_request(user_request('request-1'))
+    finish_inference(controller)
+    assert len(navigation.sent) == 257
+    navigation.goal_future = Future()
+    controller.receive_request(user_request('request-0'))
+    finish_inference(controller)
+    assert len(controller._model.calls) == 259
+    assert len(navigation.sent) == 258
+
+
+def test_close_drains_worker_before_model_close_and_rejects_more_work(make_controller):
+    gate = Event()
+    model = FakeModel(gate=gate)
+    controller, _, _ = make_controller(model)
+    controller.receive_request(user_request())
+    assert model.started.wait(2)
+    closer = Thread(target=controller.close)
+    closer.start()
+    try:
+        closer.join(timeout=0.05)
+        assert closer.is_alive()
+        assert model.closed == 0
+    finally:
+        gate.set()
+        closer.join(timeout=2)
+    assert not closer.is_alive()
+    assert model.closed == 1
+    controller.close()
+    controller.receive_request(user_request('after-close'))
+    assert len(model.calls) == 1
+    assert model.closed == 1

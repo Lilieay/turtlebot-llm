@@ -1,0 +1,132 @@
+"""Verify Action encoding and decoding with real generated ROS types."""
+
+from concurrent.futures import Future
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+pytest.importorskip('rclpy')
+GoalStatus = pytest.importorskip('action_msgs.msg').GoalStatus
+GuideToDestination = pytest.importorskip('ai_interfaces.action').GuideToDestination
+
+from agent_pkg.catalog.destinations import Destination  # noqa: E402, I100
+from agent_pkg.commands import navigation_action  # noqa: E402
+from agent_pkg.intent_logic.policy import Request  # noqa: E402
+
+
+@pytest.fixture
+def action(monkeypatch):
+    client = Mock()
+    factory = Mock(return_value=client)
+    monkeypatch.setattr(navigation_action, 'ActionClient', factory)
+    node = object()
+    action = navigation_action.NavigationAction(node)
+    factory.assert_called_once_with(node, GuideToDestination, '/guide/navigate')
+    return action, client
+
+
+def completed(value):
+    future = Future()
+    future.set_result(value)
+    return future
+
+
+@pytest.mark.parametrize('destination,destination_id', [
+    (Destination.COMPUTER_SCIENCE, 'booth_09'),
+    (Destination.MATH_STATISTICS, 'booth_10'),
+])
+def test_send_returns_original_future_for_approved_goal(action, destination, destination_id):
+    adapter, client = action
+    request = Request('visitor-1', 'metadata-only', 'คอม', 20_000_000_123)
+    future = adapter.send(request, destination)
+    assert future is client.send_goal_async.return_value
+    goal, = client.send_goal_async.call_args.args
+    assert isinstance(goal, GuideToDestination.Goal)
+    assert goal.request_id == 'visitor-1'
+    assert goal.destination_id == destination_id
+    assert (goal.valid_until.sec, goal.valid_until.nanosec) == (20, 123)
+
+
+def test_server_readiness_and_close_delegate_to_client(action):
+    adapter, client = action
+    client.server_is_ready.return_value = False
+    assert not adapter.server_is_ready()
+    client.server_is_ready.return_value = True
+    assert adapter.server_is_ready()
+    adapter.close()
+    client.destroy.assert_called_once_with()
+
+
+def test_goal_acceptance_returns_original_result_future_synchronously(action):
+    adapter, _ = action
+    result_future = Future()
+    handle = SimpleNamespace(accepted=True, get_result_async=Mock(return_value=result_future))
+    assert adapter.receive_goal(completed(handle)) is result_future
+    handle.get_result_async.assert_called_once_with()
+
+
+def test_goal_rejection_does_not_request_a_result(action):
+    adapter, _ = action
+    handle = SimpleNamespace(accepted=False, get_result_async=Mock())
+    assert adapter.receive_goal(completed(handle)) is None
+    handle.get_result_async.assert_not_called()
+
+
+@pytest.mark.parametrize('status', [
+    GoalStatus.STATUS_SUCCEEDED,
+    GoalStatus.STATUS_CANCELED,
+    GoalStatus.STATUS_ABORTED,
+])
+def test_result_decodes_terminal_status_and_robot_error_code(action, status):
+    adapter, _ = action
+    response = GuideToDestination.Impl.GetResultService.Response(
+        status=status, result=GuideToDestination.Result(error_code=7),
+    )
+    assert adapter.receive_result(completed(response)) == navigation_action.ActionOutcome(
+        terminal=True, status=status, error_code=7,
+    )
+
+
+@pytest.mark.parametrize('status', [
+    GoalStatus.STATUS_UNKNOWN,
+    GoalStatus.STATUS_ACCEPTED,
+    GoalStatus.STATUS_EXECUTING,
+    GoalStatus.STATUS_CANCELING,
+])
+def test_nonterminal_status_does_not_claim_a_known_outcome(action, status):
+    adapter, _ = action
+    response = GuideToDestination.Impl.GetResultService.Response(status=status)
+    assert adapter.receive_result(completed(response)) == navigation_action.ActionOutcome(
+        terminal=False, status=status, error_code=0,
+    )
+
+
+@pytest.mark.parametrize('decoder', ['receive_goal', 'receive_result'])
+def test_future_failure_propagates_to_workflow_without_wrapping(action, decoder):
+    adapter, _ = action
+    error = RuntimeError('transport outcome unknown')
+    future = Future()
+    future.set_exception(error)
+    with pytest.raises(RuntimeError) as raised:
+        getattr(adapter, decoder)(future)
+    assert raised.value is error
+
+
+def test_result_subscription_failure_propagates_synchronously(action):
+    adapter, _ = action
+    error = RuntimeError('result subscription failed')
+    handle = SimpleNamespace(accepted=True, get_result_async=Mock(side_effect=error))
+    with pytest.raises(RuntimeError) as raised:
+        adapter.receive_goal(completed(handle))
+    assert raised.value is error
+
+
+def test_send_failure_propagates_without_retry(action):
+    adapter, client = action
+    error = RuntimeError('acceptance unknown')
+    client.send_goal_async.side_effect = error
+    with pytest.raises(RuntimeError) as raised:
+        adapter.send(Request('id', 's', 'คอม', 20_000_000_000), Destination.COMPUTER_SCIENCE)
+    assert raised.value is error
+    client.send_goal_async.assert_called_once()
