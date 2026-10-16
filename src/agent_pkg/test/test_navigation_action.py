@@ -38,14 +38,13 @@ def completed(value):
 ])
 def test_send_returns_original_future_for_approved_goal(action, destination, destination_id):
     adapter, client = action
-    request = Request('visitor-1', 'metadata-only', 'คอม', 20_000_000_123)
+    request = Request('visitor-1', 'metadata-only', 'คอม')
     future = adapter.send(request, destination)
     assert future is client.send_goal_async.return_value
     goal, = client.send_goal_async.call_args.args
     assert isinstance(goal, GuideToDestination.Goal)
     assert goal.request_id == 'visitor-1'
     assert goal.destination_id == destination_id
-    assert (goal.valid_until.sec, goal.valid_until.nanosec) == (20, 123)
 
 
 def test_server_readiness_and_close_delegate_to_client(action):
@@ -127,6 +126,6 @@ def test_send_failure_propagates_without_retry(action):
     error = RuntimeError('acceptance unknown')
     client.send_goal_async.side_effect = error
     with pytest.raises(RuntimeError) as raised:
-        adapter.send(Request('id', 's', 'คอม', 20_000_000_000), Destination.COMPUTER_SCIENCE)
+        adapter.send(Request('id', 's', 'คอม'), Destination.COMPUTER_SCIENCE)
     assert raised.value is error
     client.send_goal_async.assert_called_once()

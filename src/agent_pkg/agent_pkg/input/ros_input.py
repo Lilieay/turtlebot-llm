@@ -33,14 +33,8 @@ class RosInput:
         ))
 
     def receive_request(self, msg):
-        """Translate request metadata without granting session authority."""
+        """Translate Backend-accepted input and retain session tracing metadata."""
         self._logger.info(f'Received request {msg.request_id}')
-        try:
-            request = Request(
-                msg.request_id, msg.session_id, msg.text,
-                timestamp_ns(msg.valid_until),
-            )
-        except ValueError:
-            self._logger.warning('Rejected malformed request deadline')
-            return
-        self._controller.receive_request(request)
+        self._controller.receive_request(Request(
+            msg.request_id, msg.session_id, msg.text,
+        ))

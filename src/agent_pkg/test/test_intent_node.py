@@ -51,14 +51,12 @@ def make_node(monkeypatch):
     context.shutdown()
 
 
-def test_request_and_state_conversion_keep_ids_source_stamp_and_deadline(make_node, capfd):
+def test_request_and_state_conversion_keep_ids_text_and_source_stamp(make_node, capfd):
     node, _, _, calls = make_node()
     request = UserRequest()
     request.request_id = 'visitor-1'
     request.session_id = 'metadata-only'
     request.text = 'พาไปบูธคอม'
-    request.valid_until.sec = 20
-    request.valid_until.nanosec = 123
     node.inputs.receive_request(request)
     state = NavigationState()
     state.stamp.sec = 10
@@ -68,28 +66,24 @@ def test_request_and_state_conversion_keep_ids_source_stamp_and_deadline(make_no
     state.error_code = 0
     node.inputs.receive_navigation_state(state)
     assert calls == [
-        Request('visitor-1', 'metadata-only', 'พาไปบูธคอม', 20_000_000_123),
+        Request('visitor-1', 'metadata-only', 'พาไปบูธคอม'),
         RobotState(10_000_000_456, 'HOME', True, 0),
     ]
     logged = capfd.readouterr()
     assert 'Received request visitor-1' in logged.out + logged.err
+    assert 'Backend manages sessions; session_id is retained for tracing.' in (
+        logged.out + logged.err
+    )
 
 
 @pytest.mark.parametrize('sec,nanosec', [(-1, 0), (1, 1_000_000_000)])
-def test_malformed_timestamps_do_not_reach_controller(make_node, sec, nanosec, capfd):
+def test_malformed_state_timestamps_do_not_reach_controller(make_node, sec, nanosec):
     node, _, _, calls = make_node()
-    request = UserRequest()
-    request.request_id = 'malformed-time'
-    request.valid_until.sec = sec
-    request.valid_until.nanosec = nanosec
     state = NavigationState()
     state.stamp.sec = sec
     state.stamp.nanosec = nanosec
-    node.inputs.receive_request(request)
     node.inputs.receive_navigation_state(state)
     assert calls == []
-    logged = capfd.readouterr()
-    assert 'Received request malformed-time' in logged.out + logged.err
 
 
 def test_parameters_clock_logger_and_timer_are_wired_to_controller(make_node, monkeypatch):

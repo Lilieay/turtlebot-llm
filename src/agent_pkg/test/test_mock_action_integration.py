@@ -50,12 +50,10 @@ def spin_until(executor, predicate, timeout=5.0):
     assert predicate(), 'ROS event did not complete before the test deadline'
 
 
-def action_goal(node, request_id, destination, valid_for=5.0):
+def action_goal(request_id, destination):
     goal = GuideToDestination.Goal()
     goal.request_id = request_id
     goal.destination_id = destination
-    deadline_ns = node.get_clock().now().nanoseconds + int(valid_for * 1_000_000_000)
-    goal.valid_until.sec, goal.valid_until.nanosec = divmod(deadline_ns, 1_000_000_000)
     return goal
 
 
@@ -110,32 +108,26 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert len(robot._seen_request_ids) == 1
         assert robot._phase == 'ARRIVED'
 
-        for request_id, destination, valid_for in (
-            (requests[0].request_id, 'booth_09', 5),
-            ('arrival-blocked', 'booth_10', 5),
-            ('', 'booth_09', 5),
-            ('unknown', 'unknown', 5),
-            ('expired', 'booth_09', -1),
+        for request_id, destination in (
+            (requests[0].request_id, 'booth_09'),
+            ('arrival-blocked', 'booth_10'),
+            ('', 'booth_09'),
+            ('unknown', 'unknown'),
         ):
             rejected = client.send_goal_async(action_goal(
-                observer, request_id, destination, valid_for,
+                request_id, destination,
             ))
             spin_until(executor, rejected.done)
             assert not rejected.result().accepted
-        malformed = action_goal(observer, 'malformed-time', 'booth_09')
-        malformed.valid_until.nanosec = 1_000_000_000
-        rejected = client.send_goal_async(malformed)
-        spin_until(executor, rejected.done)
-        assert not rejected.result().accepted
 
         feedback = []
         home = client.send_goal_async(
-            action_goal(observer, 'explicit-home', 'start', valid_for=0.3),
+            action_goal('explicit-home', 'start'),
             feedback_callback=lambda msg: feedback.append(msg.feedback.distance_remaining_m),
         )
         spin_until(executor, home.done)
         assert home.result().accepted
-        busy = client.send_goal_async(action_goal(observer, 'busy-retry', 'booth_10'))
+        busy = client.send_goal_async(action_goal('busy-retry', 'booth_10'))
         spin_until(executor, busy.done)
         assert not busy.result().accepted
         home_result = home.result().get_result_async()
@@ -145,7 +137,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert len(feedback) >= 2
         spin_until(executor, lambda: states[-1].phase == 'HOME' and states[-1].ready_for_goal)
 
-        trip = client.send_goal_async(action_goal(observer, 'busy-retry', 'booth_10'))
+        trip = client.send_goal_async(action_goal('busy-retry', 'booth_10'))
         spin_until(executor, trip.done)
         assert trip.result().accepted
         trip_result = trip.result().get_result_async()

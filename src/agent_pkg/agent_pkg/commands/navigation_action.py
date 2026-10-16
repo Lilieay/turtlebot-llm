@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from action_msgs.msg import GoalStatus
 from agent_pkg.catalog.destinations import Destination, DESTINATION_IDS
 from agent_pkg.catalog.settings import NAVIGATE_ACTION
-from agent_pkg.intent_logic.policy import NANOSECONDS, Request
+from agent_pkg.intent_logic.policy import Request
 from ai_interfaces.action import GuideToDestination
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -39,9 +39,6 @@ class NavigationAction:
         goal = GuideToDestination.Goal()
         goal.request_id = request.request_id
         goal.destination_id = DESTINATION_IDS[destination]
-        goal.valid_until.sec, goal.valid_until.nanosec = divmod(
-            request.deadline_ns, NANOSECONDS,
-        )
         return self._client.send_goal_async(goal)
 
     def receive_goal(self, future: Future) -> Future | None:

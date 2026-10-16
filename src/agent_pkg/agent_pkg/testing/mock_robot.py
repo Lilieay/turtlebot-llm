@@ -6,7 +6,7 @@ import time
 
 from agent_pkg.catalog.destinations import DESTINATION_IDS
 from agent_pkg.catalog.settings import NAVIGATE_ACTION, NAVIGATION_STATE_TOPIC
-from agent_pkg.intent_logic.policy import timestamp_ns, valid_identifier
+from agent_pkg.intent_logic.policy import valid_identifier
 from ai_interfaces.action import GuideToDestination
 from ai_interfaces.msg import NavigationState
 import rclpy
@@ -57,17 +57,12 @@ class MockRobot(Node):
 
     def accept_goal(self, goal):
         """Reserve one slot before any accepted execution can be scheduled."""
-        try:
-            deadline_ns = timestamp_ns(goal.valid_until)
-        except ValueError:
-            return GoalResponse.REJECT
         if (
             self._reserved_id is not None
             or not valid_identifier(goal.request_id)
             or goal.request_id in self._seen_request_ids
             or goal.destination_id not in (*DESTINATION_IDS.values(), 'start')
             or (goal.destination_id != 'start' and self._phase != 'HOME')
-            or self.get_clock().now().nanoseconds >= deadline_ns
         ):
             return GoalResponse.REJECT
         self._reserved_id = goal.request_id

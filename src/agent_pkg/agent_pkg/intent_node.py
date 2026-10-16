@@ -16,7 +16,7 @@ from rclpy.node import Node
 
 
 class IntentNode(Node):
-    """Run against official topics without claiming session authorization."""
+    """Process Backend-accepted requests and retain session tracing metadata."""
 
     def __init__(self, *, model=None, **node_kwargs):
         """Connect ROS transports, clock, and logger to one controller."""
@@ -52,9 +52,8 @@ class IntentNode(Node):
         self._timer = self.create_timer(
             POLL_INTERVAL_SEC, self.controller.poll,
         )
-        self.get_logger().warning(
-            'Session authority and revocation are not implemented; '
-            'UserRequest.session_id is metadata, not authorization.'
+        self.get_logger().info(
+            'Backend manages sessions; session_id is retained for tracing.'
         )
 
     def close(self):

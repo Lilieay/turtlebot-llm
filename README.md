@@ -31,4 +31,6 @@ Ubuntu 24.04 และ ROS 2 Jazzy สำหรับรับข้อควา
 
 รายละเอียดชนิดข้อมูลอยู่ใน [ai_interfaces](src/ai_interfaces/README.md)
 
+การให้ Backend ดูแลเวลา session และเลิกใช้ `valid_until` มีรายการงานของแต่ละคนใน [ร่างคุยกับทีม](REQUEST_FLOW_CHANGE.md) การเปลี่ยนนี้ต้อง rebuild interface ให้ตรงกันบนเครื่องที่เกี่ยวข้อง
+
 เครื่องมือทดลองอยู่ใน `src/agent_pkg/agent_pkg/testing/` ส่วน tests อัตโนมัติอยู่ใน `src/agent_pkg/test/`

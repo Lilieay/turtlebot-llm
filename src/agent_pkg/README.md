@@ -76,7 +76,7 @@ intent_logic/controller.py รอผลและจัดการสถาน�
 
 `intent_node.py` ตั้ง ROS parameters สร้างส่วนรับ input, controller และส่วนส่ง Action แล้วให้ timer เรียก controller เป็นระยะ การรับข้อความและแปลงชนิดข้อมูล ROS อยู่ใน `input/ros_input.py`
 
-Controller เก็บงานปัจจุบันใน `ActiveRequest` เป็นผู้ดูแล worker, คำขอซ้ำ, deadline และการรอผล Robot เพียงที่เดียว การแก้สถานะเหล่านี้ยังเกิดใน ROS executor ตัวเดียว ส่วน worker ทำเฉพาะงาน LLM แล้วคืนผล
+Controller เก็บงานปัจจุบันใน `ActiveRequest` เป็นผู้ดูแล worker, คำขอซ้ำ และการรอผล Robot เพียงที่เดียว การแก้สถานะเหล่านี้ยังเกิดใน ROS executor ตัวเดียว ส่วน worker ทำเฉพาะงาน LLM แล้วคืนผล Backend ดูแล session และรีเซ็ต/นับเวลาเมื่อรับคำขอ
 
 `commands/navigation_action.py` ดูแลการรับส่ง Action และการแปลงชนิดข้อมูล
 
@@ -91,7 +91,7 @@ Controller เก็บงานปัจจุบันใน `ActiveRequest` �
 | `RUNNING` | Robot แจ้งผลเดินทาง | `_finish_action_result()` |
 | `UNCERTAIN` | ยังสรุปผลคำสั่งไม่ได้ | `poll()` ยังตรวจ Future เดิม หากยังมีผลให้รอ |
 
-`wait_deadline` คือเวลาสิ้นสุดการรอของขั้นตอน Action ปัจจุบัน ใช้นาฬิกาภายใน process ส่วน `Request.deadline_ns` คือ deadline จาก Backend สำหรับเริ่มคำสั่ง ทั้งสองค่าใช้คนละหน้าที่ เมื่อหมดเวลารอ Action ระบบไม่ส่งซ้ำเอง และยังอ่านผลเดิมที่มาช้าได้
+`wait_deadline` คือเวลาสิ้นสุดการรอของขั้นตอน Action ปัจจุบัน ใช้นาฬิกาภายใน process เมื่อหมดเวลารอ Action ระบบไม่ส่งซ้ำเอง และยังอ่านผลเดิมที่มาช้าได้ ค่านี้ใช้ติดตามการรอ Robot ไม่ได้กำหนดวันหมดอายุของข้อความผู้ใช้
 
 `model` ต้องมี `complete(prompt)` ที่คืนข้อความกับ `close()` ส่วน `navigation` ต้องมี `server_is_ready()`, `send()`, `receive_goal()` และ `receive_result()` ตัวจริงของสองส่วนนี้คือ `GroqIntentModel` กับ `NavigationAction` ชุดทดสอบแทนด้วย fake เพื่อทดลอง controller โดยไม่เรียก API
 
@@ -99,12 +99,12 @@ Controller เก็บงานปัจจุบันใน `ActiveRequest` �
 
 ## กติกาก่อนส่งคำสั่ง
 
-- Deadline กันการเริ่มคำสั่งเดินทางที่หมดอายุ ไม่ใช่กำหนดเวลาเดินถึง
+- ตรวจ request ID ก่อนส่งคำสั่ง โดยการตีความข้อความไม่ต้องรอความพร้อมของ Robot
 - Request ID กันการส่งคำสั่งเดิมซ้ำ ภายใน 256 คำสั่งที่เคยพยายามส่งล่าสุดของ process
 - ตรวจ Robot readiness เมื่อจะส่ง Action หลังแสดงผล intent แล้ว
 - ถ้ายังไม่ทราบว่าหุ่นรับ goal ไปหรือยัง จะเก็บงานค้างไว้และไม่ส่งซ้ำเอง
 
-ระบบ session จริงยังไม่ได้เชื่อม `session_id` เป็นเพียงข้อมูลที่รับมา ไม่ใช่การยืนยันสิทธิ์ผู้ใช้
+Backend ดูแล session ส่วน `session_id` ฝั่งนี้เก็บเป็นข้อมูลอ้างอิง ไม่มีตัวนับ session หรือวันหมดอายุคำขอ ดูขอบเขตและงานที่ต้องแก้บนเครื่องเพื่อนใน [ร่างคุยกับทีม](../../REQUEST_FLOW_CHANGE.md)
 
 ## ใช้อธิบายความคืบหน้ากับอาจารย์
 
@@ -120,7 +120,7 @@ This intent pipeline accepts visitor text, interprets one supported destination,
 
 The default endpoints match the shared interface contract. Input uses `/guide/user_request`, navigation uses `/guide/navigate`, and Robot state uses `/robot/navigation_state`. Their defaults live in `catalog/settings.py`; standard ROS topic and Action remapping remains available.
 
-Session authority, session revision, revocation, and the cancel/return-home coordination contract remain deferred. `UserRequest.session_id` is metadata and does not authorize movement. The node logs this limitation on startup. Mock tests use a separate ROS domain, with all participating test terminals on the same domain.
+Backend owns request admission and session timing. `UserRequest.session_id` remains tracing metadata in this node. An admitted request has no start-expiry field and can continue through model processing before dispatch. Session revocation and cancel/return-home coordination remain outside this iteration. Mock tests use a separate ROS domain, with all participating test terminals on the same domain.
 
 ## Build and environment
 
@@ -163,7 +163,7 @@ ros2 run agent_pkg text_input_node
 
 ไม่ต้องเปิด mock Robot เพื่อแปลง intent ถ้าผลเป็น `Navigate` แต่หุ่นยังไม่พร้อม node จะแสดง intent แล้วแจ้งว่าไม่ได้ส่ง Action ส่วน `Clarify`, `Unsupported` และ `Failed` จบที่ผลการตีความ
 
-ตัวส่งสร้าง request ID ใหม่และ deadline จากเวลา ROS ปัจจุบันบวก 30 วินาทีให้แต่ละข้อความ เปลี่ยนระยะเวลาได้ที่ `TEXT_REQUEST_VALID_FOR_SEC` ใน `catalog/settings.py` ข้อความว่างหรือบรรทัดที่เป็น UTF-8 ไม่สมบูรณ์จะไม่ส่ง
+ตัวส่งสร้าง request ID ใหม่ให้แต่ละข้อความ พร้อม session ID จำลองและข้อความ โดยไม่แนบเส้นตาย ข้อความว่างหรือบรรทัดที่เป็น UTF-8 ไม่สมบูรณ์จะไม่ส่ง
 
 ตัวส่งรอ subscriber ได้ถึง 5 วินาที แล้วเรียก publish หนึ่งครั้งและกลับไปรอข้อความใหม่ `Published` หมายถึงเรียกส่งใน process แล้ว ดู `Received request` ฝั่ง `intent_node` เพื่อยืนยันว่าข้อความถึง ระบบไม่ได้ส่งซ้ำอัตโนมัติ
 
@@ -180,10 +180,10 @@ ros2 run agent_pkg mock_robot
 หลังถึงบูธ ให้สั่ง mock กลับ `start` ก่อนทดลองการเดินทางครั้งถัดไป คำสั่งนี้เป็นการทดลองปลายทางระบบโดยตรง การจัดการจบ session ยังรอเชื่อม Backend
 
 ```bash
-DEV_HOME_DEADLINE=$(python -c 'import time; print(int(time.time()) + 30)')
+DEV_HOME_REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
 ros2 action send_goal /guide/navigate \
   ai_interfaces/action/GuideToDestination \
-  "{request_id: 'dev-home-${DEV_HOME_DEADLINE}', destination_id: 'start', valid_until: {sec: ${DEV_HOME_DEADLINE}, nanosec: 0}}" \
+  "{request_id: '${DEV_HOME_REQUEST_ID}', destination_id: 'start'}" \
   --feedback
 ```
 
@@ -209,15 +209,15 @@ ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --qos-reliabil
 
 ## Request and uncertainty rules
 
-Text and model output are validated by the interpreter. ROS timestamps are decoded at the input boundary. A Navigate decision additionally requires a nonblank request ID and a future deadline before Action dispatch. IDs remain opaque; no custom length or internal-space restriction is imposed. Deadline controls starting a goal, not finishing a trip.
+Text and model output are validated by the interpreter. A Navigate decision requires a nonblank request ID before Action dispatch. IDs remain opaque; no custom length or internal-space restriction is imposed. Backend owns session timing; UserRequest carries only request ID, session ID, and text. Action Goals carry only request ID and destination ID.
 
-The node handles one request at a time. It interprets text without requiring Robot state or an Action server, then logs the decision. Only Navigate results go through command ID, deadline, duplicate, Robot readiness, and Action-server checks before dispatch. Readiness requires a nonfuture source `NavigationState.stamp`, a `READY` or `HOME` phase, `ready_for_goal: true`, and zero error code. Replayed messages cannot become fresh just by being received again. Out-of-order source stamps are ignored. Robot and LLM clocks must share a synchronized time base.
+The node handles one request at a time. It interprets text without requiring Robot state or an Action server, then logs the decision. Only Navigate results go through command ID, duplicate, Robot readiness, and Action-server checks before dispatch. A long model wait does not expire the request. Readiness still requires a nonfuture source `NavigationState.stamp`, a `READY` or `HOME` phase, `ready_for_goal: true`, and zero error code. Replayed messages cannot become fresh just by being received again. Out-of-order source stamps are ignored. Robot and LLM clocks must share a synchronized time base for source freshness and captions.
 
 Three parameters accept finite positive seconds. `state_freshness_sec` defaults to 2, `action_response_timeout_sec` to 5, and `action_result_timeout_sec` to 60. The Action watchdogs measure local waiting time. A watchdog or uncertain send/result keeps the node blocked and never resends. A later known rejection or terminal result can release the local ticket, but a newer Robot readiness stamp is still required. A readiness heartbeat alone cannot resolve uncertain Action acceptance. There is no automatic recovery handshake.
 
 The bounded local cache records the last 256 command IDs at the moment a send is attempted. Clarification, unsupported input, failed interpretation, blocked navigation, and busy requests do not consume an ID. A send with unknown acceptance remains remembered. Duplicate input may be interpreted again, but an already-attempted ID cannot send another Action while retained. The cache does not persist through restart, and eviction permits older IDs to be accepted again. Robot must provide its own durable deduplication policy before production use. Restarting a node is not proof that an uncertain goal has stopped.
 
-One model worker owns at most one call. Expiring an input does not free its worker slot until that call actually completes. The controller owns request state and polls model and Action futures from the single ROS executor without blocking subscriptions. Shutdown waits for model work before closing the provider client.
+One model worker owns at most one call and keeps its slot until that call actually completes. The controller owns request state and polls model and Action futures from the single ROS executor without blocking subscriptions. Shutdown waits for model work before closing the provider client.
 
 ## ทดลอง subtitle_node
 
@@ -280,7 +280,7 @@ ros2 run agent_pkg subtitle_input_node
 | `subtitle_scene_freshness_sec` | 10.0 | อายุสูงสุดนับจากเวลาถ่ายภาพ |
 | `subtitle_max_ttl_sec` | 3.0 | เวลาแสดงซับสูงสุดต่อข้อความ |
 
-TTL จริงจะสั้นลงตามอายุคงเหลือของแหล่งข้อมูลที่ใช้ และไม่ใช่ deadline สำหรับเริ่มเดินทางของ Backend เมื่อข้อมูลแหล่งหนึ่งเก่า จะใช้เฉพาะอีกแหล่งที่ยังสดได้ `generated_at` ของ VLM ไม่ได้ต่ออายุภาพเก่า ต้องปรับอายุภาพให้เหมาะกับความเร็ว VLM จริงตอนเชื่อมระบบ
+TTL จริงจะสั้นลงตามอายุคงเหลือของแหล่งข้อมูลที่ใช้ และเป็นคนละเรื่องกับเวลา session ของ Backend เมื่อข้อมูลแหล่งหนึ่งเก่า จะใช้เฉพาะอีกแหล่งที่ยังสดได้ `generated_at` ของ VLM ไม่ได้ต่ออายุภาพเก่า ต้องปรับอายุภาพให้เหมาะกับความเร็ว VLM จริงตอนเชื่อมระบบ
 
 ข้อความเดิมจะไม่ส่งซ้ำ แม้มี heartbeat หรือรหัสอ้างอิงใหม่ ดังนั้น VR อาจล้างข้อความตาม TTL ขณะที่ Robot ยังส่งสถานะเดิมอยู่ ตามข้อตกลงปัจจุบันข้อความเดิมจะไม่ถูกต่ออายุอัตโนมัติ ฝั่ง VR ต้องล้างเมื่อถึง `stamp + ttl` และทิ้งข้อความเก่าหรือหมดอายุด้วยตนเอง การ echo topic ตรวจการรับส่งได้ ส่วนการแสดงบน VR จริงยังต้องทดสอบร่วมกับเพื่อน
 

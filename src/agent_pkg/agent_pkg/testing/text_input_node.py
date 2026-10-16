@@ -3,10 +3,9 @@
 import time
 from uuid import uuid4
 
-from agent_pkg.catalog.settings import TEXT_REQUEST_VALID_FOR_SEC, USER_REQUEST_TOPIC
+from agent_pkg.catalog.settings import USER_REQUEST_TOPIC
 from ai_interfaces.msg import UserRequest
 import rclpy
-from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
@@ -50,9 +49,6 @@ class TextInputNode(Node):
         request.request_id = str(uuid4())
         request.session_id = 'mock-session-metadata-only'
         request.text = text
-        request.valid_until = (
-            self.get_clock().now() + Duration(seconds=TEXT_REQUEST_VALID_FOR_SEC)
-        ).to_msg()
         self._publisher.publish(request)
         self.get_logger().info(
             f'Published {request.request_id} on {self._publisher.topic_name}; '

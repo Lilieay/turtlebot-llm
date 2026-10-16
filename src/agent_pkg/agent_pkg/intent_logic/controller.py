@@ -9,7 +9,7 @@ import math
 import time
 
 from agent_pkg.intent_logic.interpreter import Decision, interpret, Navigate
-from agent_pkg.intent_logic.policy import Request, robot_ready, RobotState, valid_command
+from agent_pkg.intent_logic.policy import Request, robot_ready, RobotState, valid_identifier
 
 
 class Phase(Enum):
@@ -139,8 +139,8 @@ class IntentController:
         if not isinstance(decision, Navigate):
             self._release()
             return
-        if not valid_command(active.request, self._now_ns()):
-            self._logger.warning('Dispatch blocked by invalid or expired command')
+        if not valid_identifier(active.request.request_id):
+            self._logger.warning('Dispatch blocked by invalid request ID')
             self._release()
             return
         if active.request.request_id in self._sent_request_ids:

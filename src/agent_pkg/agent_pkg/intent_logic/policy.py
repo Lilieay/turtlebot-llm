@@ -7,12 +7,11 @@ NANOSECONDS = 1_000_000_000
 
 @dataclass(frozen=True)
 class Request:
-    """Accepted input data, without asserting session authority."""
+    """Backend-accepted input with session metadata retained for tracing."""
 
     request_id: str
     session_id: str
     text: str
-    deadline_ns: int
 
 
 @dataclass(frozen=True)
@@ -35,14 +34,6 @@ def timestamp_ns(stamp) -> int:
 def valid_identifier(value: str) -> bool:
     """Require a nonblank opaque command ID without changing its spelling."""
     return isinstance(value, str) and bool(value.strip())
-
-
-def valid_command(request: Request, now_ns: int) -> bool:
-    """Require command identity and an unexpired deadline before dispatch."""
-    return (
-        valid_identifier(request.request_id)
-        and request.deadline_ns > now_ns
-    )
 
 
 def robot_ready(

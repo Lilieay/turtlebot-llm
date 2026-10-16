@@ -8,7 +8,7 @@ from agent_pkg.intent_logic.policy import (
     robot_ready,
     RobotState,
     timestamp_ns,
-    valid_command,
+    valid_identifier,
 )
 import pytest
 
@@ -55,29 +55,19 @@ def test_output_and_input_are_bounded_before_model_work():
 
 
 @pytest.mark.parametrize('candidate', [
-    Request('', 's', 'คอม', 101),
-    Request(' \t\n', 's', 'คอม', 101),
-    Request(None, 's', 'คอม', 101),
-    Request('id', 's', 'คอม', 100),
+    Request('', 's', 'คอม'),
+    Request(' \t\n', 's', 'คอม'),
+    Request(None, 's', 'คอม'),
 ])
-def test_invalid_command_identity_or_deadline_blocks_dispatch(candidate):
-    assert not valid_command(candidate, now_ns=100)
+def test_invalid_command_identity_blocks_dispatch(candidate):
+    assert not valid_identifier(candidate.request_id)
 
 
 @pytest.mark.parametrize('request_id', [
     ' request', 'request with spaces ', 'request\twith\nspaces', 'x' * 129,
 ])
 def test_command_ids_are_opaque_nonblank_strings(request_id):
-    assert valid_command(Request(request_id, 's', 'คอม', 101), now_ns=100)
-
-
-@pytest.mark.parametrize('text', [' ', 'x' * 4097, None])
-def test_command_policy_leaves_text_validation_to_the_interpreter(text):
-    assert valid_command(Request('id', 's', text, 101), now_ns=100)
-
-
-def test_session_metadata_does_not_supply_authority():
-    assert valid_command(Request('id', '', 'คอม', 101), now_ns=100)
+    assert valid_identifier(request_id)
 
 
 @pytest.mark.parametrize('stamp', [

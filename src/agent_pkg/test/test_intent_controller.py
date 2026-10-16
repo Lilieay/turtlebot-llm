@@ -107,10 +107,10 @@ def publish_ready(controller, stamp_ns, *, phase='HOME', ready=True, error=0):
 
 
 def user_request(
-    request_id='request-1', deadline_ns=20_000_000_000, *, text='พาไปบูธคอม',
+    request_id='request-1', *, text='พาไปบูธคอม',
 ):
     return Request(
-        request_id, 'mock-session-without-authority', text, deadline_ns,
+        request_id, 'mock-session-metadata-only', text,
     )
 
 
@@ -135,22 +135,27 @@ def test_repeated_clarification_id_is_interpreted_each_time(make_controller):
     assert navigation.sent == []
 
 
-def test_expired_inference_stays_busy_until_worker_finishes(make_controller):
+def test_long_inference_stays_busy_then_dispatches_with_fresh_robot_state(make_controller):
     gate = Event()
     model = FakeModel(gate=gate)
     controller, navigation, clock = make_controller(model)
     controller.receive_request(user_request())
     assert model.started.wait(2)
-    clock.now_ns = 30_000_000_000
+    clock.now_ns += 31_000_000_000
     controller.poll()
-    controller.receive_request(user_request('busy-id', deadline_ns=40_000_000_000))
+    controller.receive_request(user_request('busy-id'))
     assert len(model.calls) == 1
     assert 'busy-id' not in controller._sent_request_ids
-    assert controller._active is not None
+    assert controller._active.phase is Phase.THINKING
+    assert not controller._active.inference.done()
+    assert navigation.sent == []
+    publish_ready(controller, clock.now_ns)
     gate.set()
     finish_inference(controller)
-    assert controller._active is None
-    assert navigation.sent == []
+    assert controller._active.phase is Phase.SENDING
+    assert len(navigation.sent) == 1
+    assert navigation.sent[0][0] == user_request()
+    assert navigation.sent[0][0].request_id == 'request-1'
 
 
 @pytest.mark.parametrize('state', [
@@ -274,9 +279,9 @@ def test_watchdog_keeps_slot_then_late_rejection_requires_new_readiness(make_con
     assert controller._active.phase is Phase.SENDING
 
 
-def test_start_deadline_does_not_end_an_accepted_trip(make_controller):
+def test_ros_clock_advancing_does_not_end_an_accepted_trip(make_controller):
     controller, navigation, clock = make_controller()
-    controller.receive_request(user_request(deadline_ns=11_000_000_000))
+    controller.receive_request(user_request())
     finish_inference(controller)
     result_future = Future()
     navigation.goal_future.set_result(result_future)
@@ -421,11 +426,10 @@ def test_late_transport_exception_after_watchdog_logs_once(
 
 
 @pytest.mark.parametrize('candidate', [
-    Request('', 's', 'คอม', 20_000_000_000),
-    Request(' \t', 's', 'คอม', 20_000_000_000),
-    Request('id', 's', 'คอม', 10_000_000_000),
+    Request('', 's', 'คอม'),
+    Request(' \t', 's', 'คอม'),
 ])
-def test_invalid_command_metadata_blocks_only_dispatch(make_controller, candidate):
+def test_invalid_request_id_blocks_only_dispatch(make_controller, candidate):
     controller, navigation, _ = make_controller()
     controller.receive_request(candidate)
     finish_inference(controller)
@@ -434,7 +438,7 @@ def test_invalid_command_metadata_blocks_only_dispatch(make_controller, candidat
     assert navigation.sent == []
     assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
     assert controller._logger.messages[-1] == (
-        'warning', 'Dispatch blocked by invalid or expired command',
+        'warning', 'Dispatch blocked by invalid request ID',
     )
 
 
@@ -443,13 +447,13 @@ def test_invalid_command_metadata_blocks_only_dispatch(make_controller, candidat
     ('{"kind":"unsupported","explanation":"นำทางได้เฉพาะบูธ"}', 'Unsupported'),
     ('not json', 'Failed'),
 ])
-def test_non_navigation_works_without_robot_or_valid_command_metadata(
+def test_non_navigation_works_without_robot_or_valid_request_id(
     make_controller, response, outcome,
 ):
     model = FakeModel(response)
     controller, navigation, _ = make_controller(model, ready_state=False)
     navigation.ready = False
-    controller.receive_request(user_request('', deadline_ns=1))
+    controller.receive_request(user_request(''))
     finish_inference(controller)
     assert len(model.calls) == 1
     assert controller._active is None
@@ -466,7 +470,7 @@ def test_interpreter_handles_invalid_text_without_model_work(
     make_controller, text, outcome,
 ):
     controller, navigation, _ = make_controller(ready_state=False)
-    controller.receive_request(user_request('', deadline_ns=1, text=text))
+    controller.receive_request(user_request('', text=text))
     finish_inference(controller)
     assert controller._model.calls == []
     assert controller._active is None
@@ -482,6 +486,16 @@ def test_opaque_nonblank_command_ids_are_sent_unchanged(make_controller, request
     assert len(controller._model.calls) == 1
     assert navigation.sent[0][0].request_id == request_id
     assert controller._logger.messages[-1][1].startswith('Intent outcome: Navigate(')
+
+
+def test_empty_session_tracing_metadata_does_not_block_dispatch(make_controller):
+    controller, navigation, _ = make_controller()
+    request = Request('visitor-1', '', 'คอม')
+    controller.receive_request(request)
+    finish_inference(controller)
+    assert controller._active.phase is Phase.SENDING
+    assert len(navigation.sent) == 1
+    assert navigation.sent[0][0] == request
 
 
 def test_blocked_navigation_id_can_be_sent_after_robot_becomes_ready(make_controller):
@@ -513,15 +527,6 @@ def test_sent_id_is_interpreted_again_without_another_action(make_controller):
     assert controller._logger.messages[-1] == (
         'warning', 'Dispatch blocked by duplicate request ID',
     )
-
-
-def test_deadline_at_inference_completion_prevents_dispatch(make_controller):
-    controller, navigation, clock = make_controller()
-    controller.receive_request(user_request(deadline_ns=11_000_000_000))
-    clock.now_ns = 11_000_000_000
-    finish_inference(controller)
-    assert controller._active is None
-    assert navigation.sent == []
 
 
 def test_server_disappearing_during_inference_prevents_dispatch(make_controller):
