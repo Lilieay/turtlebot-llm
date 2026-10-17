@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from agent_pkg.intent_logic.interpreter import Failed, interpret, Navigate, parse_response
 from agent_pkg.intent_logic.policy import (
-    Request,
+    DispatchPolicy, Request,
     robot_ready,
     RobotState,
     timestamp_ns,
@@ -83,7 +83,6 @@ def test_malformed_timestamp_rejected(stamp):
     None,
     RobotState(1, 'HOME', True, 0),
     RobotState(101, 'HOME', True, 0),
-    RobotState(100, 'ARRIVED', True, 0),
     RobotState(100, 'NAVIGATING', True, 0),
     RobotState(100, 'HOME', False, 0),
     RobotState(100, 'READY', True, 1),
@@ -96,3 +95,13 @@ def test_terminal_requires_a_new_source_readiness_stamp():
     state = RobotState(100, 'HOME', True, 0)
     assert robot_ready(state, now_ns=100, freshness_ns=10)
     assert not robot_ready(state, now_ns=100, freshness_ns=10, after_ns=100)
+
+
+def test_arrived_permits_next_goal_without_advertising_robot_readiness():
+    state = RobotState(100, 'ARRIVED', False, 0)
+    assert robot_ready(state, now_ns=100, freshness_ns=10)
+    assert robot_ready(state, now_ns=100, freshness_ns=10, after_ns=100)
+    assert not robot_ready(
+        state, now_ns=100, freshness_ns=10, after_ns=100,
+        policy=DispatchPolicy(allow_next_goal_after_arrival=False),
+    )

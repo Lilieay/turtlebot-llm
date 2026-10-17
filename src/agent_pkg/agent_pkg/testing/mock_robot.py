@@ -6,7 +6,7 @@ import time
 
 from agent_pkg.catalog.destinations import DESTINATION_IDS
 from agent_pkg.catalog.settings import NAVIGATE_ACTION, NAVIGATION_STATE_TOPIC
-from agent_pkg.intent_logic.policy import valid_identifier
+from agent_pkg.intent_logic.policy import DEFAULT_DISPATCH_POLICY, valid_identifier
 from ai_interfaces.action import GuideToDestination
 from ai_interfaces.msg import NavigationState
 import rclpy
@@ -62,7 +62,13 @@ class MockRobot(Node):
             or not valid_identifier(goal.request_id)
             or goal.request_id in self._seen_request_ids
             or goal.destination_id not in (*DESTINATION_IDS.values(), 'start')
-            or (goal.destination_id != 'start' and self._phase != 'HOME')
+            or (
+                goal.destination_id != 'start'
+                and not DEFAULT_DISPATCH_POLICY.permits_phase(
+                    self._phase,
+                    self._phase == 'HOME' and self._reserved_id is None,
+                )
+            )
         ):
             return GoalResponse.REJECT
         self._reserved_id = goal.request_id

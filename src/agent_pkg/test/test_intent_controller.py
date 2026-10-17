@@ -5,7 +5,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 from agent_pkg.intent_logic.controller import IntentController, Phase
-from agent_pkg.intent_logic.policy import Request, RobotState
+from agent_pkg.intent_logic.policy import DispatchPolicy, Request, RobotState
 import pytest
 
 
@@ -80,7 +80,7 @@ class FakeLogger:
 def make_controller():
     created = []
 
-    def make(model=None, *, ready_state=True):
+    def make(model=None, *, ready_state=True, dispatch_policy=None):
         model = model or FakeModel()
         navigation = FakeNavigation()
         clock = SimpleNamespace(now_ns=10_000_000_000, elapsed=100.0)
@@ -88,6 +88,7 @@ def make_controller():
             model=model, navigation=navigation, now_ns=lambda: clock.now_ns,
             logger=FakeLogger(), freshness_ns=2_000_000_000,
             response_timeout=5.0, result_timeout=60.0,
+            dispatch_policy=dispatch_policy or DispatchPolicy(),
             monotonic=lambda: clock.elapsed,
         )
         created.append((controller, model))
@@ -159,7 +160,6 @@ def test_long_inference_stays_busy_then_dispatches_with_fresh_robot_state(make_c
 
 
 @pytest.mark.parametrize('state', [
-    ('ARRIVED', True, 0),
     ('HOME', False, 0),
     ('READY', True, 1),
 ])
@@ -173,6 +173,34 @@ def test_incoherent_ready_state_blocks_only_dispatch(make_controller, state):
     assert len(controller._model.calls) == 1
     assert navigation.sent == []
     assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+    assert controller._logger.messages[-1] == (
+        'warning', 'Dispatch blocked by Robot readiness or server',
+    )
+
+
+def test_arrived_allows_next_booth_goal_even_when_robot_ready_flag_is_false(make_controller):
+    controller, navigation, clock = make_controller(ready_state=False)
+    publish_ready(controller, clock.now_ns, phase='ARRIVED', ready=False)
+
+    controller.receive_request(user_request())
+    finish_inference(controller)
+
+    assert len(navigation.sent) == 1
+    assert navigation.sent[0][0].request_id == 'request-1'
+
+
+def test_home_only_policy_can_be_selected_without_changing_dispatch_flow(make_controller):
+    controller, navigation, clock = make_controller(
+        ready_state=False,
+        dispatch_policy=DispatchPolicy(allow_next_goal_after_arrival=False),
+    )
+    publish_ready(controller, clock.now_ns, phase='ARRIVED', ready=False)
+
+    controller.receive_request(user_request())
+    finish_inference(controller)
+
+    assert navigation.sent == []
+    assert controller._active is None
     assert controller._logger.messages[-1] == (
         'warning', 'Dispatch blocked by Robot readiness or server',
     )

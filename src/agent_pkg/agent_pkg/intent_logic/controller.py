@@ -9,7 +9,10 @@ import math
 import time
 
 from agent_pkg.intent_logic.interpreter import Decision, interpret, Navigate
-from agent_pkg.intent_logic.policy import Request, robot_ready, RobotState, valid_identifier
+from agent_pkg.intent_logic.policy import (
+    DEFAULT_DISPATCH_POLICY, DispatchPolicy, Request, robot_ready, RobotState,
+    valid_identifier,
+)
 
 
 class Phase(Enum):
@@ -39,6 +42,7 @@ class IntentController:
     def __init__(
         self, *, model, navigation, now_ns: Callable[[], int], logger,
         freshness_ns: int, response_timeout: float, result_timeout: float,
+        dispatch_policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         """
@@ -58,6 +62,7 @@ class IntentController:
         self._now_ns = now_ns
         self._logger = logger
         self._freshness_ns = freshness_ns
+        self._dispatch_policy = dispatch_policy
         self._response_timeout = response_timeout
         self._result_timeout = result_timeout
         self._monotonic = monotonic
@@ -80,6 +85,7 @@ class IntentController:
         return robot_ready(
             self._navigation, self._now_ns(), self._freshness_ns,
             self._ready_after_ns,
+            self._dispatch_policy,
         )
 
     def receive_request(self, request: Request) -> None:

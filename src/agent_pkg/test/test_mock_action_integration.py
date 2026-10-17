@@ -27,9 +27,9 @@ class OfflineModel:
     """Return one fixed interpretation without provider access."""
 
     def __init__(self, response=None):
-        self.response = response or (
+        self.responses = response if isinstance(response, list) else [response or (
             '{"kind":"navigate","destination":"computer_science"}'
-        )
+        )]
         self.calls = 0
         self.prompts = []
         self.closed = False
@@ -37,7 +37,7 @@ class OfflineModel:
     def complete(self, prompt):
         self.calls += 1
         self.prompts.append(prompt)
-        return self.response
+        return self.responses[min(self.calls - 1, len(self.responses) - 1)]
 
     def close(self):
         self.closed = True
@@ -61,7 +61,10 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
     context = Context()
     rclpy.init(context=context)
     executor = SingleThreadedExecutor(context=context)
-    model = OfflineModel()
+    model = OfflineModel([
+        '{"kind":"navigate","destination":"computer_science"}',
+        '{"kind":"navigate","destination":"math_statistics"}',
+    ])
     intent = IntentNode(model=model, context=context)
     robot = MockRobot(context=context, parameter_overrides=[
         Parameter('trip_duration_sec', value=0.5),
@@ -99,18 +102,23 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert not states[-1].ready_for_goal
         assert states[-1].destination_id == 'booth_09'
         assert states[-1].request_id == requests[0].request_id
-        assert sender.publish_text('พาไปบูธคอม') is True
+        assert sender.publish_text('พาไปบูธคณิต') is True
         spin_until(executor, lambda: (
             len(requests) == 2
             and model.calls == 2
             and intent.controller._active is None
+            and any(
+                state.phase == 'ARRIVED'
+                and state.destination_id == 'booth_10'
+                and state.request_id == requests[1].request_id
+                for state in states
+            )
         ))
-        assert len(robot._seen_request_ids) == 1
+        assert len(robot._seen_request_ids) == 2
         assert robot._phase == 'ARRIVED'
 
         for request_id, destination in (
             (requests[0].request_id, 'booth_09'),
-            ('arrival-blocked', 'booth_10'),
             ('', 'booth_09'),
             ('unknown', 'unknown'),
         ):

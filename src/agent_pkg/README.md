@@ -1,4 +1,6 @@
-# ภาพรวมการทำงาน
+# agent_pkg
+
+เอกสารนี้อธิบายโครงสร้างและกติกาภายในแพ็กเกจ การ setup หลัง clone และเดโมร่วมกับ Backend อยู่ใน [README หลัก](../../README.md)
 
 ระบบรับข้อความผู้ใช้ แปลงเป็น intent แล้วส่งปลายทางให้ Robot ส่วน subtitle รับสถานะหุ่นกับคำบรรยาย VLM เพื่อสร้างข้อความส่งให้ VR โดยแยกหน้าที่ของแต่ละไฟล์ดังนี้
 
@@ -45,6 +47,7 @@ agent_pkg/
 - แก้การรับข้อมูล ROS ใน `input/ros_input.py`
 - แก้ node พิมพ์ข้อความทดลองใน `testing/text_input_node.py`
 - แก้การส่งคำสั่งให้ Robot ใน `commands/navigation_action.py`
+- แก้กติกาหลัง `ARRIVED` ที่ `DEFAULT_DISPATCH_POLICY` ใน `intent_logic/policy.py`
 
 ข้อมูลแต่ละบูธอยู่ใน `Booth` ภายใน `CATALOG` ทั้งชื่อ ชื่อเรียก และ `robot_id` ตารางรหัสปลายทางและตัวอย่าง navigate ใน prompt สร้างจากข้อมูลนี้อัตโนมัติ หากเพิ่มบูธใหม่ ให้เพิ่มสมาชิกใน `Destination` และเพิ่ม `Booth` ใน `CATALOG`
 
@@ -104,17 +107,21 @@ Controller เก็บงานปัจจุบันใน `ActiveRequest` �
 - ตรวจ Robot readiness เมื่อจะส่ง Action หลังแสดงผล intent แล้ว
 - ถ้ายังไม่ทราบว่าหุ่นรับ goal ไปหรือยัง จะเก็บงานค้างไว้และไม่ส่งซ้ำเอง
 
-Backend ดูแล session ส่วน `session_id` ฝั่งนี้เก็บเป็นข้อมูลอ้างอิง ไม่มีตัวนับ session หรือวันหมดอายุคำขอ ดูขอบเขตและงานที่ต้องแก้บนเครื่องเพื่อนใน [ร่างคุยกับทีม](../../REQUEST_FLOW_CHANGE.md)
+Backend ดูแล session ส่วน `session_id` ฝั่งนี้เก็บเป็นข้อมูลอ้างอิง ไม่มีตัวนับ session หรือวันหมดอายุคำขอ
 
-## ใช้อธิบายความคืบหน้ากับอาจารย์
+## Dispatch policy หลัง ARRIVED
 
-> ตอนนี้แยกส่วนรับส่ง ROS ส่วนจัดการคำขอ และส่วนส่ง Action ออกจากกันแล้ว ระบบแปลงข้อความเป็นปลายทางสองบูธและทดสอบกับ mock Robot ได้ มีส่วนสร้างซับจากสถานะหุ่นกับคำบรรยาย VLM ที่ทดลองด้วยข้อมูลจำลองได้ ส่วน QR/session และการเชื่อม Robot, VLM, VR จริงยังต้องทดสอบร่วมกับทีม
+ค่าเริ่มต้นให้ส่ง Goal ไปบูธถัดไปได้เมื่อ Action เดิมจบและมีสถานะ `ARRIVED` ที่ยังสด แม้ `ready_for_goal` เป็น `false` ไม่ต้องรอ heartbeat ใหม่หลังจบ Action ส่วน `READY` และ `HOME` ยังต้องมี `ready_for_goal: true` และสถานะใหม่หลังปล่อยงานเดิม
 
-ชุดทดสอบอัตโนมัติใช้ fake model ตรวจ logic กับ mock ROS ไม่ใช่คะแนนความแม่นยำของ LLM จริง วิธี build และคำสั่งทดลองอยู่ด้านล่าง
+`IntentController` รับ policy ผ่าน constructor ส่วน mock Robot ใช้ `DEFAULT_DISPATCH_POLICY` เดียวกัน หากต้องการรอ HOME ให้แก้ค่าใน `intent_logic/policy.py` แล้ว rebuild และเริ่มโปรเซสใหม่:
 
----
+```python
+DEFAULT_DISPATCH_POLICY = DispatchPolicy(allow_next_goal_after_arrival=False)
+```
 
-# Guide intent pipeline
+การเปลี่ยนนี้กำหนดเวลาที่ส่งงานใหม่ ไม่ได้สั่งกลับ HOME อัตโนมัติ Robot จริงยังเป็นผู้ตัดสินว่าจะรับ Goal หรือไม่ ส่วน Backend ดูแล session และคำสั่งกลับ `start`
+
+## Guide intent pipeline
 
 This intent pipeline accepts visitor text, interprets one supported destination, checks current Robot readiness, and sends a `GuideToDestination` Action. The visitor allowlist contains Computer Science booth 09 and Mathematics and Statistics booth 10. `start` is a system destination and cannot be selected by the interpreter.
 
@@ -124,22 +131,21 @@ Backend owns request admission and session timing. `UserRequest.session_id` rema
 
 ## Build and environment
 
-Run from the workspace root on Ubuntu 24.04 with ROS 2 Jazzy. The project virtual environment must provide the dependencies declared in `setup.py`, pytest, and colcon. No model credentials are needed for tests.
+ติดตั้ง dependencies และ build ตาม [README หลัก](../../README.md#setup-สำหรับเครื่องใหม่) ก่อน จากนั้นรันในทุก terminal:
 
 ```bash
-source /opt/ros/jazzy/setup.bash
-source .venv/bin/activate
-python -m colcon --log-base log-colcon build --base-paths src \
-  --build-base build-colcon --install-base install-colcon \
-  --packages-up-to agent_pkg
-source install-colcon/setup.bash
-export PYTHONPATH="$PWD/.venv/lib/python3.12/site-packages${PYTHONPATH:+:$PYTHONPATH}"
-export ROS_LOG_DIR=/tmp/turtlebot-intent-ros-logs
-export ROS_DOMAIN_ID=83
-export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+source ~/ros2_ws/turtlebot-llm/setup_demo.sh
 ```
 
-Repeat the ROS, workspace, and virtual-environment setup in every terminal. The example above tests nodes on one machine. A Backend or Robot on another machine also needs the team's network discovery settings and matching ROS domain. Preserve the existing `PYTHONPATH` when adding the virtual environment, because ROS and generated interface imports also depend on it. `ROS_LOG_DIR` is useful when the default home log directory is unwritable. The domain number is a development choice; every participating terminal must use the same isolated domain.
+สคริปต์เข้า workspace โหลด ROS กับ overlay เปิด `.venv` และตั้ง Fast DDS, UDPv4 และ domain 83 สำหรับทดสอบบนเครื่องเดียวกัน หาก clone ไว้ตำแหน่งอื่น ให้แก้ path ของคำสั่ง `source` ให้ตรง
+
+ถ้าเขียน ROS log ใน home ไม่ได้ ให้ตั้งเพิ่มใน terminal นั้น:
+
+```bash
+export ROS_LOG_DIR=/tmp/turtlebot-intent-ros-logs
+```
+
+การเชื่อม Robot คนละเครื่องต้องใช้ domain เดียวกัน ปรับ discovery จาก `LOCALHOST` และตั้งเครือข่ายให้รับส่ง DDS ได้ การทดสอบอัตโนมัติไม่ต้องใช้ API key ส่วนการเรียกโมเดลจริงต้องมี key
 
 ## ทดลองแปลง intent โดยไม่เปิด Robot
 
@@ -177,14 +183,14 @@ ros2 run agent_pkg mock_robot
 
 เมื่อ Robot พร้อม ข้อความที่ตีความเป็น `Navigate` จะส่ง Action ได้ Mock ส่ง NavigationState ทุก 0.1 วินาที รวมถึงขณะเดินทาง เมื่อถึงบูธจะอยู่ที่ `ARRIVED` และ `ready_for_goal: false`
 
-หลังถึงบูธ ให้สั่ง mock กลับ `start` ก่อนทดลองการเดินทางครั้งถัดไป คำสั่งนี้เป็นการทดลองปลายทางระบบโดยตรง การจัดการจบ session ยังรอเชื่อม Backend
+หลังถึงบูธและ Action จบ ส่งคำขอไปบูธถัดไปได้ทันทีตาม dispatch policy ปัจจุบัน ดูเดโมร่วมกับ Backend ใน [README หลัก](../../README.md#รันเดโมกับ-backend) หากต้องการทดลองกลับจุดรอโดยตรง ให้ส่ง Action `start`:
 
 ```bash
 DEV_HOME_REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
 ros2 action send_goal /guide/navigate \
-  ai_interfaces/action/GuideToDestination \
-  "{request_id: '${DEV_HOME_REQUEST_ID}', destination_id: 'start'}" \
-  --feedback
+	ai_interfaces/action/GuideToDestination \
+	"{request_id: '${DEV_HOME_REQUEST_ID}', destination_id: 'start'}" \
+	--feedback
 ```
 
 Mock ส่ง `RETURNING_HOME` ระหว่างกลับ และส่ง `HOME` พร้อมรับคำสั่งเมื่อถึงจุดรอ การ cancel ใช้กลไกของ ROS Action ตามปกติ
@@ -202,7 +208,8 @@ Mock ส่ง `RETURNING_HOME` ระหว่างกลับ และส�
 ใช้ตัวรับ ROS มาตรฐานตรวจช่องทางได้ในอีก terminal ที่ตั้ง environment เหมือนกัน
 
 ```bash
-ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --qos-reliability reliable
+ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest \
+	--no-daemon --qos-reliability reliable
 ```
 
 หาก echo รับได้แต่ `intent_node` ไม่มี `Received request` ให้ตรวจ workspace และ node ที่รัน หาก echo ก็ไม่รับ ให้ตรวจ DDS ระหว่าง process ต่อ การตัดการรอ acknowledgment ฝั่งตัวส่งไม่ได้แก้ปัญหาเครือข่าย
@@ -211,9 +218,9 @@ ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --qos-reliabil
 
 Text and model output are validated by the interpreter. A Navigate decision requires a nonblank request ID before Action dispatch. IDs remain opaque; no custom length or internal-space restriction is imposed. Backend owns session timing; UserRequest carries only request ID, session ID, and text. Action Goals carry only request ID and destination ID.
 
-The node handles one request at a time. It interprets text without requiring Robot state or an Action server, then logs the decision. Only Navigate results go through command ID, duplicate, Robot readiness, and Action-server checks before dispatch. A long model wait does not expire the request. Readiness still requires a nonfuture source `NavigationState.stamp`, a `READY` or `HOME` phase, `ready_for_goal: true`, and zero error code. Replayed messages cannot become fresh just by being received again. Out-of-order source stamps are ignored. Robot and LLM clocks must share a synchronized time base for source freshness and captions.
+The node handles one request at a time. It interprets text without requiring Robot state or an Action server, then logs the decision. Only Navigate results go through command ID, duplicate, Robot readiness, and Action-server checks before dispatch. A long model wait does not expire the request. Dispatch requires a fresh, nonfuture source `NavigationState.stamp` and zero error code. `READY` and `HOME` also require `ready_for_goal: true`. The default `DispatchPolicy` allows `ARRIVED` even with `ready_for_goal: false`, once the previous Action has finished. Replayed messages cannot become fresh just by being received again. Out-of-order source stamps are ignored. Robot and LLM clocks must share a synchronized time base for source freshness and captions.
 
-Three parameters accept finite positive seconds. `state_freshness_sec` defaults to 2, `action_response_timeout_sec` to 5, and `action_result_timeout_sec` to 60. The Action watchdogs measure local waiting time. A watchdog or uncertain send/result keeps the node blocked and never resends. A later known rejection or terminal result can release the local ticket, but a newer Robot readiness stamp is still required. A readiness heartbeat alone cannot resolve uncertain Action acceptance. There is no automatic recovery handshake.
+Three parameters accept finite positive seconds. `state_freshness_sec` defaults to 2, `action_response_timeout_sec` to 5, and `action_result_timeout_sec` to 60. The Action watchdogs measure local waiting time. A watchdog or uncertain send/result keeps the node blocked and never resends. A later known rejection or terminal result can release the local ticket. `READY` and `HOME` require a newer Robot readiness stamp after release. With the default arrival policy, an existing fresh `ARRIVED` snapshot can permit the next goal immediately. A readiness heartbeat alone cannot resolve uncertain Action acceptance. There is no automatic recovery handshake.
 
 The bounded local cache records the last 256 command IDs at the moment a send is attempted. Clarification, unsupported input, failed interpretation, blocked navigation, and busy requests do not consume an ID. A send with unknown acceptance remains remembered. Duplicate input may be interpreted again, but an already-attempted ID cannot send another Action while retained. The cache does not persist through restart, and eviction permits older IDs to be accepted again. Robot must provide its own durable deduplication policy before production use. Restarting a node is not proof that an uncertain goal has stopped.
 
@@ -223,19 +230,22 @@ One model worker owns at most one call and keeps its slot until that call actual
 
 `subtitle_node` รับ `/robot/navigation_state` และ `/vlm/scene` แล้วส่ง `ai_interfaces/msg/Subtitle` ที่ `/vr/subtitle` รุ่นนี้ใช้ประโยคตามสถานะร่วมกับคำบรรยายที่ VLM ส่งมา จึงไม่ต้องเรียก Groq เพิ่ม ตัว node ทำงานแยกจาก `intent_node`
 
-ตั้ง environment ตามหัวข้อ Build and environment ในทุก terminal ใช้ domain สำหรับทดสอบเดียวกัน แล้วเปิดสาม terminal ตัวอย่างนี้ให้อายุสถานะหุ่น 10 วินาทีเพื่อมีเวลาพิมพ์ข้อมูลจำลอง ค่าตั้งต้นจริงคือ 2 วินาที
+การทดลองเดี่ยวด้านล่างใช้ `subtitle_input_node` ส่งสถานะจำลอง จึงไม่เปิดร่วมกับ mock Robot หรือ Robot จริงที่ส่ง NavigationState อยู่ หากเพิ่ม subtitle ในเดโม Backend ให้ใช้สถานะจาก mock Robot ตาม [README หลัก](../../README.md#รันเดโมกับ-backend)
+
+ตั้ง environment ตามหัวข้อ Build and environment ในทุก terminal แล้วเปิดสาม terminal ตัวอย่างนี้ให้อายุสถานะหุ่น 10 วินาทีเพื่อมีเวลาพิมพ์ข้อมูลจำลอง ค่าตั้งต้นจริงคือ 2 วินาที
 
 Terminal แรก เปิดตัวสร้างซับ
 
 ```bash
 ros2 run agent_pkg subtitle_node --ros-args \
-  -p subtitle_navigation_freshness_sec:=10.0
+	-p subtitle_navigation_freshness_sec:=10.0
 ```
 
 Terminal ที่สอง ดูข้อความขาออกแทน VR
 
 ```bash
-ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle
+ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle \
+	--no-daemon --qos-reliability reliable
 ```
 
 Terminal ที่สาม เปิดตัวส่งข้อมูลจำลอง ไม่ต้องเปิด Robot, VLM หรือ intent_node
@@ -290,18 +300,18 @@ TTL จริงจะสั้นลงตามอายุคงเหลื�
 
 ```bash
 PYTHONPATH="$PWD/src/agent_pkg${PYTHONPATH:+:$PYTHONPATH}" \
-  PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider \
-  src/agent_pkg/test/test_intent_controller.py
+	PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider \
+	src/agent_pkg/test/test_intent_controller.py
 ```
 
 After sourcing the environment above, run the behavior suite without credentials or model calls.
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider \
-  -m 'not linter' src/agent_pkg/test
+	-m 'not linter' src/agent_pkg/test
 ```
 
-The integration test runs real ROS publishers, generated messages, and Actions in one process with an injected offline model. It checks interpretation without Robot or Action server, dispatch gates, advancing heartbeats during navigation, explicit return-home, and standard cancel. It does not verify a cross-PC link, a real model's accuracy, Nav2, or physical movement. The package's original ament lint tests remain available separately.
+The integration test runs real ROS publishers, generated messages, and Actions in one process with an injected offline model. It checks interpretation without Robot or Action server, dispatch gates, advancing heartbeats during navigation, consecutive booth goals after ARRIVED, explicit return-home, and standard cancel. Controller tests also cover the HOME-only policy. It does not verify a cross-PC link, a real model's accuracy, Nav2, or physical movement. The package's original ament lint tests remain available separately.
 
 Development and held-out utterance splits are packaged independently. Use the development split when changing the prompt and reserve held-out utterances for a subsequent check. The evaluator makes real provider calls only when explicitly run.
 

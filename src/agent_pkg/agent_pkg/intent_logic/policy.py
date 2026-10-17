@@ -24,6 +24,29 @@ class RobotState:
     error_code: int
 
 
+@dataclass(frozen=True)
+class DispatchPolicy:
+    """Decide which authoritative Robot snapshots permit a new booth goal."""
+
+    allow_next_goal_after_arrival: bool = True
+
+    def permits(self, state: RobotState) -> bool:
+        return self.permits_phase(state.phase, state.ready_for_goal)
+
+    def permits_phase(self, phase: str, ready_for_goal: bool) -> bool:
+        if phase in ('READY', 'HOME'):
+            return ready_for_goal
+        return self.allow_next_goal_after_arrival and phase == 'ARRIVED'
+
+    def requires_state_after_terminal(self, phase: str) -> bool:
+        return not (
+            self.allow_next_goal_after_arrival and phase == 'ARRIVED'
+        )
+
+
+DEFAULT_DISPATCH_POLICY = DispatchPolicy()
+
+
 def timestamp_ns(stamp) -> int:
     """Reject malformed ROS timestamps instead of repairing them locally."""
     if stamp.sec < 0 or not 0 <= stamp.nanosec < NANOSECONDS:
@@ -41,13 +64,16 @@ def robot_ready(
     now_ns: int,
     freshness_ns: int,
     after_ns: int = 0,
+    policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
 ) -> bool:
-    """Only a fresh, coherent idle state permits dispatch."""
+    """Only a fresh, coherent state accepted by policy permits dispatch."""
     return (
         state is not None
-        and state.stamp_ns > after_ns
+        and (
+            state.stamp_ns > after_ns
+            or not policy.requires_state_after_terminal(state.phase)
+        )
         and 0 <= now_ns - state.stamp_ns <= freshness_ns
-        and state.phase in ('READY', 'HOME')
-        and state.ready_for_goal
+        and policy.permits(state)
         and state.error_code == 0
     )
