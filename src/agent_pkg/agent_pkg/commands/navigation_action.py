@@ -1,6 +1,7 @@
 """Translate between intent data and the official navigation Action."""
 
 from dataclasses import dataclass
+import math
 
 from action_msgs.msg import GoalStatus
 from agent_pkg.catalog.destinations import Destination, DESTINATION_IDS
@@ -24,8 +25,12 @@ class ActionOutcome:
 class NavigationAction:
     """Provide stateless Action encoding and synchronous future decoding."""
 
-    def __init__(self, node: Node) -> None:
+    def __init__(self, node: Node, goal_validity_sec: float = 30.0) -> None:
         """Create the official navigation transport with ROS remapping."""
+        if not math.isfinite(goal_validity_sec) or goal_validity_sec <= 0:
+            raise ValueError('goal_validity_sec must be finite and positive')
+        self._node = node
+        self._goal_validity_ns = round(goal_validity_sec * 1_000_000_000)
         self._client = ActionClient(
             node, GuideToDestination, NAVIGATE_ACTION,
         )
@@ -39,6 +44,8 @@ class NavigationAction:
         goal = GuideToDestination.Goal()
         goal.request_id = request.request_id
         goal.destination_id = DESTINATION_IDS[destination]
+        deadline_ns = self._node.get_clock().now().nanoseconds + self._goal_validity_ns
+        goal.valid_until.sec, goal.valid_until.nanosec = divmod(deadline_ns, 1_000_000_000)
         return self._client.send_goal_async(goal)
 
     def receive_goal(self, future: Future) -> Future | None:

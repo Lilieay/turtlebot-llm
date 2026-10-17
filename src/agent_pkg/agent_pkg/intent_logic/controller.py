@@ -8,7 +8,9 @@ from enum import auto, Enum
 import math
 import time
 
-from agent_pkg.intent_logic.interpreter import Decision, interpret, Navigate
+from agent_pkg.intent_logic.interpreter import (
+    Decision, Failed, Navigate, interpret,
+)
 from agent_pkg.intent_logic.policy import (
     DEFAULT_DISPATCH_POLICY, DispatchPolicy, Request, robot_ready, RobotState,
     valid_identifier,
@@ -40,7 +42,9 @@ class IntentController:
     """Serialize admission, model work, and navigation future polling."""
 
     def __init__(
-        self, *, model, navigation, now_ns: Callable[[], int], logger,
+        self, *, model, navigation,
+        report_intent: Callable[[Request, Decision], None],
+        now_ns: Callable[[], int], logger,
         freshness_ns: int, response_timeout: float, result_timeout: float,
         dispatch_policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
         monotonic: Callable[[], float] = time.monotonic,
@@ -59,6 +63,7 @@ class IntentController:
         """
         self._model = model
         self._navigation_action = navigation
+        self._report_intent = report_intent
         self._now_ns = now_ns
         self._logger = logger
         self._freshness_ns = freshness_ns
@@ -112,6 +117,15 @@ class IntentController:
         active.phase = Phase.UNCERTAIN
         active.wait_deadline = math.inf
 
+    def _report(self, request: Request, decision: Decision) -> None:
+        """Report one interpretation without changing request handling."""
+        try:
+            self._report_intent(request, decision)
+        except Exception as exc:
+            self._logger.error(
+                f'Intent result publish failed ({type(exc).__name__})',
+            )
+
     def poll(self) -> None:
         """Advance one completed future before checking its stage watchdog."""
         active = self._active
@@ -139,9 +153,11 @@ class IntentController:
             decision = future.result()
         except Exception as exc:
             self._logger.error(f'Intent worker failed ({type(exc).__name__})')
+            self._report(active.request, Failed('intent_worker_error'))
             self._release()
             return
         self._logger.info(f'Intent outcome: {decision}')
+        self._report(active.request, decision)
         if not isinstance(decision, Navigate):
             self._release()
             return

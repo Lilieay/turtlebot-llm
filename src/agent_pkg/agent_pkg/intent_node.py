@@ -4,13 +4,15 @@ import math
 
 from agent_pkg.catalog.settings import (
     ACTION_RESPONSE_TIMEOUT_SEC, ACTION_RESULT_TIMEOUT_SEC,
-    POLL_INTERVAL_SEC, STATE_FRESHNESS_SEC,
+    GOAL_VALIDITY_SEC, POLL_INTERVAL_SEC, STATE_FRESHNESS_SEC,
 )
 from agent_pkg.commands.navigation_action import NavigationAction
 from agent_pkg.groq.model import GroqIntentModel
 from agent_pkg.input.ros_input import RosInput
 from agent_pkg.intent_logic.controller import IntentController
 from agent_pkg.intent_logic.policy import NANOSECONDS
+from agent_pkg.output.intent_result import IntentResultPublisher
+
 import rclpy
 from rclpy.node import Node
 
@@ -30,18 +32,24 @@ class IntentNode(Node):
         result_timeout = self.declare_parameter(
             'action_result_timeout_sec', ACTION_RESULT_TIMEOUT_SEC,
         ).value
+        goal_validity = self.declare_parameter(
+            'goal_validity_sec', GOAL_VALIDITY_SEC,
+        ).value
         for name, value in (
             ('state_freshness_sec', freshness),
             ('action_response_timeout_sec', response_timeout),
             ('action_result_timeout_sec', result_timeout),
+            ('goal_validity_sec', goal_validity),
         ):
             if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f'{name} must be finite and positive')
         self._closed = False
-        self.navigation = NavigationAction(self)
+        self.navigation = NavigationAction(self, goal_validity)
+        self.intent_results = IntentResultPublisher(self)
         self.controller = IntentController(
             model=model if model is not None else GroqIntentModel(),
             navigation=self.navigation,
+            report_intent=self.intent_results.publish,
             now_ns=lambda: self.get_clock().now().nanoseconds,
             logger=self.get_logger(),
             freshness_ns=int(freshness * NANOSECONDS),

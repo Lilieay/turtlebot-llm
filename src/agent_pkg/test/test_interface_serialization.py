@@ -6,6 +6,7 @@ pytest.importorskip('rclpy')
 _serialization = pytest.importorskip('rclpy.serialization')
 GuideToDestination = pytest.importorskip('ai_interfaces.action').GuideToDestination
 UserRequest = pytest.importorskip('ai_interfaces.msg').UserRequest
+IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
 
 
 @pytest.mark.parametrize('message_type,fields,values', [
@@ -15,9 +16,38 @@ UserRequest = pytest.importorskip('ai_interfaces.msg').UserRequest
         {'request_id': 'visitor-1', 'session_id': 'session-trace', 'text': 'พาไปบูธคอม'},
     ),
     (
+        IntentResult,
+        {
+            'stamp': 'builtin_interfaces/Time',
+            'request_id': 'string',
+            'session_id': 'string',
+            'status': 'uint8',
+            'destination_id': 'string',
+            'message': 'string',
+            'error_code': 'string',
+        },
+        {
+            'stamp': pytest.importorskip('builtin_interfaces.msg').Time(sec=42),
+            'request_id': 'visitor-1',
+            'session_id': 'session-trace',
+            'status': IntentResult.CLARIFY,
+            'destination_id': '',
+            'message': 'ต้องการไปบูธไหนครับ?',
+            'error_code': '',
+        },
+    ),
+    (
         GuideToDestination.Goal,
-        {'request_id': 'string', 'destination_id': 'string'},
-        {'request_id': 'visitor-1', 'destination_id': 'booth_09'},
+        {
+            'request_id': 'string', 'destination_id': 'string',
+            'valid_until': 'builtin_interfaces/Time',
+        },
+        {
+            'request_id': 'visitor-1', 'destination_id': 'booth_09',
+            'valid_until': pytest.importorskip('builtin_interfaces.msg').Time(
+                sec=42, nanosec=123,
+            ),
+        },
     ),
     (
         GuideToDestination.Result,
@@ -40,3 +70,11 @@ def test_generated_fields_and_cdr_round_trip(message_type, fields, values):
     assert decoded == message
     for name, value in values.items():
         assert getattr(decoded, name) == value
+
+
+def test_intent_result_status_constants_are_stable():
+    """Keep the public result status constants stable on the wire."""
+    assert IntentResult.NAVIGATE == 1
+    assert IntentResult.CLARIFY == 2
+    assert IntentResult.UNSUPPORTED == 3
+    assert IntentResult.FAILED == 4

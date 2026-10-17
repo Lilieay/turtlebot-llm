@@ -5,6 +5,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 from agent_pkg.intent_logic.controller import IntentController, Phase
+from agent_pkg.intent_logic.interpreter import Failed
 from agent_pkg.intent_logic.policy import DispatchPolicy, Request, RobotState
 import pytest
 
@@ -83,9 +84,15 @@ def make_controller():
     def make(model=None, *, ready_state=True, dispatch_policy=None):
         model = model or FakeModel()
         navigation = FakeNavigation()
+        reported = []
+
+        def report(request, decision):
+            reported.append((request, decision))
+
         clock = SimpleNamespace(now_ns=10_000_000_000, elapsed=100.0)
         controller = IntentController(
             model=model, navigation=navigation, now_ns=lambda: clock.now_ns,
+            report_intent=report,
             logger=FakeLogger(), freshness_ns=2_000_000_000,
             response_timeout=5.0, result_timeout=60.0,
             dispatch_policy=dispatch_policy or DispatchPolicy(),
@@ -94,6 +101,7 @@ def make_controller():
         created.append((controller, model))
         if ready_state:
             publish_ready(controller, clock.now_ns)
+        controller.reported = reported
         return controller, navigation, clock
 
     yield make
@@ -121,6 +129,7 @@ def finish_inference(controller):
 
 
 def test_repeated_clarification_id_is_interpreted_each_time(make_controller):
+    """Allow another clarification request after the prior one completes."""
     model = FakeModel('{"kind":"clarify","question":"บูธไหน"}')
     controller, navigation, _ = make_controller(model)
     controller.receive_request(user_request())
@@ -134,6 +143,80 @@ def test_repeated_clarification_id_is_interpreted_each_time(make_controller):
         if message.startswith('Intent outcome: Clarify(')
     ]) == 2
     assert navigation.sent == []
+
+
+@pytest.mark.parametrize('response,expected_name', [
+    ('{"kind":"navigate","destination":"computer_science"}', 'Navigate'),
+    ('{"kind":"clarify","question":"บูธไหน"}', 'Clarify'),
+    ('{"kind":"unsupported","explanation":"นำทางได้เฉพาะบูธ"}', 'Unsupported'),
+    ('not json', 'Failed'),
+])
+def test_reports_each_interpretation_once(
+    make_controller, response, expected_name,
+):
+    """Report one outcome even when the controller polls again."""
+    controller, navigation, _ = make_controller(FakeModel(response))
+    request = user_request()
+    controller.receive_request(request)
+    finish_inference(controller)
+    controller.poll()
+
+    assert len(controller.reported) == 1
+    reported_request, decision = controller.reported[0]
+    assert reported_request == request
+    assert type(decision).__name__ == expected_name
+    assert len(navigation.sent) == (1 if expected_name == 'Navigate' else 0)
+
+
+def test_reports_blocked_navigation_before_readiness_check(make_controller):
+    """Report an interpreted destination before the Robot readiness check."""
+    controller, navigation, _ = make_controller(ready_state=False)
+    request = user_request()
+    controller.receive_request(request)
+    finish_inference(controller)
+
+    assert len(controller.reported) == 1
+    assert type(controller.reported[0][1]).__name__ == 'Navigate'
+    assert navigation.sent == []
+
+
+def test_worker_future_error_reports_safe_failure_once_and_releases(
+    make_controller, monkeypatch,
+):
+    """Report a generic worker error without exposing provider details."""
+    controller, _, _ = make_controller()
+    failed_future = Future()
+    failed_future.set_exception(RuntimeError('private provider detail'))
+    monkeypatch.setattr(controller._worker, 'submit', lambda *_: failed_future)
+    request = user_request()
+    controller.receive_request(request)
+    controller.poll()
+    controller.poll()
+
+    assert controller.reported == [(request, Failed('intent_worker_error'))]
+    assert controller._active is None
+    assert 'private provider detail' not in repr(controller._logger.messages)
+
+
+def test_reporting_error_does_not_block_navigation_or_release(make_controller):
+    """Keep controller progress when the reporting callback raises."""
+    controller, navigation, _ = make_controller()
+    controller._report_intent = lambda *_: (_ for _ in ()).throw(OSError('offline'))
+    controller.receive_request(user_request())
+    finish_inference(controller)
+
+    assert len(navigation.sent) == 1
+    assert 'Intent result publish failed (OSError)' in repr(
+        controller._logger.messages,
+    )
+
+    controller, navigation, _ = make_controller(
+        FakeModel('{"kind":"clarify","question":"บูธไหน"}'),
+    )
+    controller._report_intent = lambda *_: (_ for _ in ()).throw(OSError('offline'))
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active is None
 
 
 def test_long_inference_stays_busy_then_dispatches_with_fresh_robot_state(make_controller):

@@ -2,6 +2,8 @@
 string request_id
 # booth_09, booth_10, or start. Only the system requests start after session end.
 string destination_id
+# Robot rejects a goal after this ROS system timestamp.
+builtin_interfaces/Time valid_until
 ---
 # Result: read the Action terminal status as well; cancellation is not success.
 # 0 means no error. Nonzero codes and messages are supplied by Robot.

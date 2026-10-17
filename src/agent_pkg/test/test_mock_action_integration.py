@@ -17,6 +17,7 @@ GuideToDestination = pytest.importorskip('ai_interfaces.action').GuideToDestinat
 _messages = pytest.importorskip('ai_interfaces.msg')
 NavigationState = _messages.NavigationState
 UserRequest = _messages.UserRequest
+IntentResult = _messages.IntentResult
 
 from agent_pkg.intent_node import IntentNode  # noqa: E402, I100
 from agent_pkg.testing.mock_robot import MockRobot  # noqa: E402
@@ -54,6 +55,8 @@ def action_goal(request_id, destination):
     goal = GuideToDestination.Goal()
     goal.request_id = request_id
     goal.destination_id = destination
+    deadline_ns = time.time_ns() + 60_000_000_000
+    goal.valid_until.sec, goal.valid_until.nanosec = divmod(deadline_ns, 1_000_000_000)
     return goal
 
 
@@ -80,6 +83,10 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
     request_subscription = observer.create_subscription(
         UserRequest, '/guide/user_request', requests.append, 10,
     )
+    intent_results = []
+    result_subscription = observer.create_subscription(
+        IntentResult, '/guide/intent_result', intent_results.append, 10,
+    )
     for node in (intent, robot, sender, observer):
         executor.add_node(node)
     try:
@@ -90,10 +97,14 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
             and intent.controller._active is None
             and any(state.phase == 'ARRIVED' for state in states)
             and len(requests) == 1
+            and len(intent_results) == 1
         ))
         assert len(model.prompts) == 1
         assert 'พาไปบูธคอม' in model.prompts[0]
         assert requests[0].text == 'พาไปบูธคอม'
+        assert intent_results[0].request_id == requests[0].request_id
+        assert intent_results[0].status == IntentResult.NAVIGATE
+        assert intent_results[0].destination_id == 'booth_09'
         navigating = [state for state in states if state.phase == 'NAVIGATING']
         assert len(navigating) >= 2
         assert all(not state.ready_for_goal for state in navigating)
@@ -105,6 +116,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert sender.publish_text('พาไปบูธคณิต') is True
         spin_until(executor, lambda: (
             len(requests) == 2
+            and len(intent_results) == 2
             and model.calls == 2
             and intent.controller._active is None
             and any(
@@ -114,6 +126,9 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
                 for state in states
             )
         ))
+        assert intent_results[1].request_id == requests[1].request_id
+        assert intent_results[1].status == IntentResult.NAVIGATE
+        assert intent_results[1].destination_id == 'booth_10'
         assert len(robot._seen_request_ids) == 2
         assert robot._phase == 'ARRIVED'
 
@@ -159,6 +174,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert not states[-1].ready_for_goal
     finally:
         observer.destroy_subscription(request_subscription)
+        observer.destroy_subscription(result_subscription)
         observer.destroy_subscription(subscription)
         client.destroy()
         intent.close()
@@ -211,6 +227,71 @@ def test_official_text_input_interprets_repeated_requests_without_robot(
     finally:
         intent.close()
         for node in (intent, sender):
+            executor.remove_node(node)
+            node.destroy_node()
+        executor.shutdown()
+        context.shutdown()
+    assert model.closed
+
+
+@pytest.mark.parametrize('response,status,destination,message,error_code', [
+    (
+        '{"kind":"navigate","destination":"computer_science"}',
+        IntentResult.NAVIGATE, 'booth_09', '', '',
+    ),
+    (
+        '{"kind":"clarify","question":"บูธไหน"}',
+        IntentResult.CLARIFY, '', 'บูธไหน', '',
+    ),
+    (
+        '{"kind":"unsupported","explanation":"นำทางได้เฉพาะบูธ"}',
+        IntentResult.UNSUPPORTED, '', 'นำทางได้เฉพาะบูธ', '',
+    ),
+    ('not json', IntentResult.FAILED, '', '', 'invalid_json'),
+])
+def test_intent_result_topic_reports_model_decision(
+    response, status, destination, message, error_code,
+):
+    """Publish each decision through ROS and retain its request metadata."""
+    context = Context()
+    rclpy.init(context=context)
+    executor = SingleThreadedExecutor(context=context)
+    model = OfflineModel(response)
+    intent = IntentNode(model=model, context=context)
+    sender = TextInputNode(context=context)
+    observer = Node('intent_result_observer', context=context)
+    results = []
+    requests = []
+    subscription = observer.create_subscription(
+        IntentResult, '/guide/intent_result', results.append, 10,
+    )
+    request_subscription = observer.create_subscription(
+        UserRequest, '/guide/user_request', requests.append, 10,
+    )
+    for node in (intent, sender, observer):
+        executor.add_node(node)
+    try:
+        spin_until(executor, lambda: (
+            sender._publisher.get_subscription_count() > 0
+        ))
+        assert sender.publish_text('คำขอทดสอบ') is True
+        spin_until(executor, lambda: len(results) == 1 and len(requests) == 1)
+        result = results[0]
+        assert result.request_id == requests[0].request_id
+        assert result.session_id == requests[0].session_id
+        assert result.status == status
+        assert result.destination_id == destination
+        assert result.message == message
+        assert result.error_code == error_code
+        assert intent.controller._active is None
+        assert len(model.prompts) == 1
+        if status == IntentResult.NAVIGATE:
+            assert not intent.navigation.server_is_ready()
+    finally:
+        observer.destroy_subscription(subscription)
+        observer.destroy_subscription(request_subscription)
+        intent.close()
+        for node in (intent, sender, observer):
             executor.remove_node(node)
             node.destroy_node()
         executor.shutdown()

@@ -20,8 +20,10 @@ def action(monkeypatch):
     client = Mock()
     factory = Mock(return_value=client)
     monkeypatch.setattr(navigation_action, 'ActionClient', factory)
-    node = object()
-    action = navigation_action.NavigationAction(node)
+    clock = Mock()
+    clock.now.return_value.nanoseconds = 1_234_567_890
+    node = SimpleNamespace(get_clock=lambda: clock)
+    action = navigation_action.NavigationAction(node, 30.0)
     factory.assert_called_once_with(node, GuideToDestination, '/guide/navigate')
     return action, client
 
@@ -45,6 +47,20 @@ def test_send_returns_original_future_for_approved_goal(action, destination, des
     assert isinstance(goal, GuideToDestination.Goal)
     assert goal.request_id == 'visitor-1'
     assert goal.destination_id == destination_id
+    assert (goal.valid_until.sec, goal.valid_until.nanosec) == (31, 234_567_890)
+
+
+def test_each_goal_gets_a_fresh_deadline(action):
+    adapter, client = action
+    request = Request('visitor-1', 'metadata-only', 'คอม')
+    adapter.send(request, Destination.COMPUTER_SCIENCE)
+    first, = client.send_goal_async.call_args.args
+    first_deadline = (first.valid_until.sec, first.valid_until.nanosec)
+    adapter._node.get_clock().now.return_value.nanoseconds = 8_000_000_123
+    adapter.send(request, Destination.MATH_STATISTICS)
+    second, = client.send_goal_async.call_args.args
+    assert (second.valid_until.sec, second.valid_until.nanosec) == (38, 123)
+    assert first_deadline == (31, 234_567_890)
 
 
 def test_server_readiness_and_close_delegate_to_client(action):
