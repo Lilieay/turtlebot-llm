@@ -1,145 +1,150 @@
 """Publish Qwen Cloud scene descriptions using the team's ROS interfaces."""
 
-import base64
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-import os
-from pathlib import Path
+import math
 import time
 from uuid import uuid4
 
-import cv2
-import requests
-import rclpy
-from dotenv import load_dotenv
 from ai_interfaces.msg import SceneObservation
+import cv2
 from cv_bridge import CvBridge
+import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import Header
+
+from vlm_pkg.cloud import CloudError, describe_frame
+from vlm_pkg.config import load_api_key
 
 
 class VlmNode(Node):
     """Keep the latest camera frame and allow one cloud request at a time."""
 
     def __init__(self):
+        """Configure ROS resources, cleaning up even if startup fails."""
         super().__init__('vlm_node')
-        self.declare_parameter('image_topic', '/camera/image_raw')
-        self.declare_parameter('scene_topic', '/vlm/scene')
-        self.declare_parameter('use_webcam', False)
-        self.declare_parameter('camera_index', 0)
-        self.declare_parameter('camera_frame', 'camera_optical_frame')
-        self.declare_parameter('model', 'qwen/qwen3.8-27b')
-        self.declare_parameter('interval_sec', 5.0)
-        self.declare_parameter('env_file', '')
-        env_file = self.get_parameter('env_file').value
-        if env_file:
-            path = Path(env_file).expanduser()
-            if not path.is_file():
-                raise ValueError(f'Environment file not found: {path}')
-            load_dotenv(path, override=False)
-        else:
-            # Workspace launch, package-directory launch, or source execution.
-            candidates = (
-                Path.cwd() / 'src' / 'vlm_pkg' / '.env',
-                Path.cwd() / '.env',
-                Path(__file__).resolve().parents[1] / '.env',
-            )
-            for path in candidates:
-                if path.is_file():
-                    load_dotenv(path, override=False)
-                    break
-        self._key = os.environ.get('GROQ_API_KEY', '').strip()
-        if not self._key:
-            raise ValueError('Set GROQ_API_KEY in src/vlm_pkg/.env or the environment')
+        self._timer = None
+        self._camera = None
+        self._executor = None
+        self._closed = False
+        try:
+            self._configure()
+        except Exception:
+            self.destroy_node()
+            raise
+
+    def _configure(self):
+        defaults = {
+            'image_topic': '/camera/image_raw',
+            'scene_topic': '/vlm/scene',
+            'use_webcam': False,
+            'camera_index': 0,
+            'camera_frame': 'camera_optical_frame',
+            'model': 'qwen/qwen3.8-27b',
+            'interval_sec': 5.0,
+            'max_frame_age_sec': 30.0,
+            'env_file': '',
+        }
+        for name, value in defaults.items():
+            self.declare_parameter(name, value)
+        self._interval = float(self.get_parameter('interval_sec').value)
+        self._max_age = float(self.get_parameter('max_frame_age_sec').value)
+        if not math.isfinite(self._interval) or self._interval < 1.0:
+            raise ValueError('interval_sec must be finite and at least 1')
+        if not math.isfinite(self._max_age) or self._max_age <= 0:
+            raise ValueError('max_frame_age_sec must be finite and positive')
+        self._key = load_api_key(self.get_parameter('env_file').value)
+        self._model = self.get_parameter('model').value
+        if not self._model.strip():
+            raise ValueError('model must not be empty')
         self._bridge = CvBridge()
         self._latest = None
         self._pending = None
+        self._enabled = True
         self._next_request = 0.0
-        self._executor = ThreadPoolExecutor(max_workers=1)
-        self._camera = None
+        self._last_camera_warning = float('-inf')
         self._publisher = self.create_publisher(
-            SceneObservation, self.get_parameter('scene_topic').value, 10)
+            SceneObservation, self.get_parameter('scene_topic').value, 10
+        )
         if self.get_parameter('use_webcam').value:
             self._camera = cv2.VideoCapture(
-                self.get_parameter('camera_index').value)
+                self.get_parameter('camera_index').value
+            )
             if not self._camera.isOpened():
-                self._camera.release()
-                self._executor.shutdown(wait=False)
                 raise RuntimeError('Cannot open webcam')
         else:
             self._subscription = self.create_subscription(
-                Image, self.get_parameter('image_topic').value,
-                self._on_image, qos_profile_sensor_data)
+                Image,
+                self.get_parameter('image_topic').value,
+                self._on_image,
+                qos_profile_sensor_data,
+            )
+        self._executor = ThreadPoolExecutor(max_workers=1)
         self._timer = self.create_timer(0.1, self._tick)
-        self.get_logger().info('Qwen Cloud ready; publishing / SceneObservation')
+        self.get_logger().info(
+            f'Qwen Cloud ready: {self._model} -> '
+            f"{self.get_parameter('scene_topic').value}"
+        )
 
     def _on_image(self, message):
-        self._latest = message
+        self._latest = (message, deepcopy(message.header), time.monotonic())
 
     def _describe(self, image):
         if isinstance(image, Image):
-            frame = self._bridge.imgmsg_to_cv2(image, desired_encoding='bgr8')
-        else:
-            frame = image
-        height, width = frame.shape[:2]
-        scale = min(1.0, 768 / max(height, width))
-        if scale < 1.0:
-            frame = cv2.resize(frame, (max(1, int(width * scale)),
-                                       max(1, int(height * scale))))
-        ok, encoded = cv2.imencode('.jpg', frame)
-        if not ok:
-            raise ValueError('Cannot encode camera image')
-        data = base64.b64encode(encoded.tobytes()).decode('ascii')
-        response = requests.post(
-            'https://api.groq.com/openai/v1/chat/completions',
-            headers={'Authorization': f'Bearer {self._key}'},
-            json={
-                'model': self.get_parameter('model').value,
-                'messages': [{'role': 'user', 'content': [
-                    {'type': 'text', 'text': (
-                        'Describe the visible scene ahead of a mobile robot in '
-                        'one or two short Thai sentences for a visitor subtitle. '
-                        'Mention visible people and obstacles. Describe only '
-                        'what is visible; do not claim the path is safe or give '
-                        'movement commands. Return only the description.')},
-                    {'type': 'image_url', 'image_url': {
-                        'url': f'data:image/jpeg;base64,{data}'}},
-                ]}],
-                'temperature': 0.0,
-                'reasoning_effort': 'none',
-                'max_completion_tokens': 512,
-            }, timeout=(10, 60))
-        if response.status_code != 200:
-            # Avoid logging provider responses that could contain credentials.
-            raise RuntimeError(f'Groq HTTP {response.status_code}')
-        result = response.json()
-        text = result['choices'][0]['message']['content']
-        if not isinstance(text, str) or not text.strip():
-            raise ValueError('Groq returned an empty description')
-        return text.strip()
+            image = self._bridge.imgmsg_to_cv2(image, desired_encoding='bgr8')
+        return describe_frame(image, self._key, self._model)
 
     def _tick(self):
+        if not self._enabled:
+            return
+        now = time.monotonic()
         if self._camera is not None:
             ok, frame = self._camera.read()
-            if ok:
+            if ok and frame is not None:
                 header = Header()
                 header.stamp = self.get_clock().now().to_msg()
                 header.frame_id = self.get_parameter('camera_frame').value
-                self._latest = (frame, header)
+                self._latest = (frame, header, time.monotonic())
+            else:
+                self._latest = None
+                if now - self._last_camera_warning >= 10:
+                    self.get_logger().warning('Webcam frame unavailable')
+                    self._last_camera_warning = now
         if self._pending is not None:
-            future, header, observation_id = self._pending
+            future, header, observation_id, received_at = self._pending
             if not future.done():
                 return
             self._pending = None
             try:
                 description = future.result()
             except Exception as error:
+                permanent = isinstance(error, CloudError) and error.permanent
+                delay = (
+                    error.retry_after if isinstance(error, CloudError) else 60
+                )
+                # Network/conversion exceptions may contain image or key data.
+                safe_error = (
+                    str(error)
+                    if isinstance(error, CloudError)
+                    else (type(error).__name__)
+                )
+                self._enabled = not permanent
+                action = (
+                    'fix configuration and restart'
+                    if permanent
+                    else (f'retry in {delay:.0f}s')
+                )
                 self.get_logger().error(
-                    f'Scene unavailable ({type(error).__name__}: '
-                    f'{str(error).replace(self._key, "[REDACTED]")}); retry in 60s')
-                self._next_request = time.monotonic() + 60
+                    f'Scene unavailable: {safe_error}; {action}'
+                )
+                self._next_request = time.monotonic() + delay
+                return
+            self._next_request = time.monotonic() + self._interval
+            if time.monotonic() - received_at > self._max_age:
+                self.get_logger().warning('Discarded an outdated cloud result')
                 return
             message = SceneObservation()
             message.header = header
@@ -148,37 +153,41 @@ class VlmNode(Node):
             message.description = description
             self._publisher.publish(message)
             self.get_logger().info(description)
-            self._next_request = time.monotonic() + max(
-                1.0, self.get_parameter('interval_sec').value)
         if self._latest is None or time.monotonic() < self._next_request:
             return
-        latest = self._latest
+        image, header, received_at = self._latest
         self._latest = None
-        if isinstance(latest, tuple):
-            image, header = latest
-        else:
-            image, header = latest, deepcopy(latest.header)
+        if time.monotonic() - received_at > self._max_age:
+            return
         self._pending = (
             self._executor.submit(self._describe, image),
-            header, f'obs-{uuid4().hex}')
+            header,
+            f'obs-{uuid4().hex}',
+            received_at,
+        )
 
     def destroy_node(self):
-        """Release camera and let the bounded in-flight request finish."""
-        self._timer.cancel()
+        """Release resources once and finish any outstanding cloud request."""
+        if self._closed:
+            return None
+        self._closed = True
+        if self._timer is not None:
+            self._timer.cancel()
         if self._camera is not None:
             self._camera.release()
-        self._executor.shutdown(wait=True, cancel_futures=True)
+        if self._executor is not None:
+            self._executor.shutdown(wait=True, cancel_futures=True)
         return super().destroy_node()
 
 
 def main(args=None):
-    """Start the ROS executor and clean up on Control+C."""
+    """Start the ROS executor and clean up on Control+C or context shutdown."""
     rclpy.init(args=args)
     node = None
     try:
         node = VlmNode()
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         if node is not None:
