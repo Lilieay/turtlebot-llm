@@ -8,6 +8,7 @@
 ai_interfaces/
 ├── msg/
 │   ├── UserRequest.msg
+│   ├── IntentResult.msg
 │   ├── NavigationState.msg
 │   ├── SceneObservation.msg
 │   └── Subtitle.msg
@@ -20,12 +21,13 @@ ai_interfaces/
 | ไฟล์ | ผู้ส่ง → ผู้รับ | ช่องทาง ROS 2 |
 | --- | --- | --- |
 | `UserRequest.msg` | Backend → `intent_node` | `/guide/user_request` |
+| `IntentResult.msg` | `intent_node` → ROS subscribers | `/guide/intent_result` |
 | `NavigationState.msg` | Robot → `intent_node`, `subtitle_node` | `/robot/navigation_state` |
 | `SceneObservation.msg` | VLM → `subtitle_node` | `/vlm/scene` |
 | `Subtitle.msg` | `subtitle_node` → VR หรือ adapter | `/vr/subtitle` |
 | `GuideToDestination.action` | `intent_node` เป็น client, Robot เป็น server | `/guide/navigate` |
 
-ชนิดเต็มใช้ `ai_interfaces/msg/UserRequest` หรือ `ai_interfaces/action/GuideToDestination` ชื่อช่องทางอยู่ในการตั้งค่า node ไม่ได้ถูกกำหนดโดยไฟล์ interface
+ชนิดเต็มใช้ `ai_interfaces/msg/UserRequest`, `ai_interfaces/msg/IntentResult` หรือ `ai_interfaces/action/GuideToDestination` ชื่อช่องทางอยู่ในการตั้งค่า node ไม่ได้ถูกกำหนดโดยไฟล์ interface
 
 ## ตัวอย่างข้อมูล
 
@@ -40,6 +42,22 @@ request_id: req-001
 session_id: s01
 text: "พาไปบูธคอมพิวเตอร์"
 ```
+
+### IntentResult.msg
+
+`intent_node` ส่งผลการตีความหนึ่งครั้งต่อคำขอที่รับไปประมวลผล `NAVIGATE` ระบุปลายทางที่ตีความได้เท่านั้น ไม่ยืนยันว่า Action ถูกส่งหรือ Robot รับงาน ส่วน `CLARIFY` และ `UNSUPPORTED` ใช้ `message` แสดงคำถามหรือเหตุผล `FAILED` ใช้ `error_code` ซึ่งไม่มีข้อความดิบจาก provider
+
+```yaml
+stamp: {sec: 1792034402, nanosec: 0}
+request_id: req-001
+session_id: s01
+status: 2
+destination_id: ""
+message: "ต้องการไปบูธไหนครับ?"
+error_code: ""
+```
+
+ค่า `status` คือ `1` สำหรับ `NAVIGATE`, `2` สำหรับ `CLARIFY`, `3` สำหรับ `UNSUPPORTED` และ `4` สำหรับ `FAILED` ดูชื่อค่าพร้อมชนิดข้อมูลได้ด้วย `ros2 interface show ai_interfaces/msg/IntentResult`
 
 ### NavigationState.msg
 
@@ -128,6 +146,7 @@ colcon build --packages-select ai_interfaces
 source install/setup.bash
 ros2 interface list | grep ai_interfaces
 ros2 interface show ai_interfaces/msg/UserRequest
+ros2 interface show ai_interfaces/msg/IntentResult
 ros2 interface show ai_interfaces/action/GuideToDestination
 ```
 

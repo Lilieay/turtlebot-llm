@@ -134,7 +134,7 @@ Backend owns request admission and session timing. `UserRequest.session_id` rema
 ติดตั้ง dependencies และ build ตาม [README หลัก](../../README.md#setup-สำหรับเครื่องใหม่) ก่อน จากนั้นรันในทุก terminal:
 
 ```bash
-source ~/ros2_ws/turtlebot-llm/setup_demo.sh
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
 ```
 
 สคริปต์เข้า workspace โหลด ROS กับ overlay เปิด `.venv` และตั้ง Fast DDS, UDPv4 และ domain 83 สำหรับทดสอบบนเครื่องเดียวกัน หาก clone ไว้ตำแหน่งอื่น ให้แก้ path ของคำสั่ง `source` ให้ตรง
@@ -145,7 +145,7 @@ source ~/ros2_ws/turtlebot-llm/setup_demo.sh
 export ROS_LOG_DIR=/tmp/turtlebot-intent-ros-logs
 ```
 
-การเชื่อม Robot คนละเครื่องต้องใช้ domain เดียวกัน ปรับ discovery จาก `LOCALHOST` และตั้งเครือข่ายให้รับส่ง DDS ได้ การทดสอบอัตโนมัติไม่ต้องใช้ API key ส่วนการเรียกโมเดลจริงต้องมี key
+การเชื่อม Robot VM ให้ใช้ `source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot` ในทุก terminal ที่เกี่ยวข้อง สคริปต์ใหม่ใช้ domain 30 และหา IP เพื่ออัปเดต SUPER_CLIENT XML ดูการตั้ง hostname, IP เอง และคำสั่งตรวจรับสถานะใน [README หลัก](../../README.md#ตรวจการเชื่อม-robot-หลายเครื่อง) ใช้ `--no-daemon` กับคำสั่งตรวจ topic เพราะสคริปต์ใหม่ไม่เริ่ม daemon โดยค่าเริ่มต้น การทดสอบอัตโนมัติไม่ต้องใช้ API key ส่วนการเรียกโมเดลจริงต้องมี key
 
 ## ทดลองแปลง intent โดยไม่เปิด Robot
 
