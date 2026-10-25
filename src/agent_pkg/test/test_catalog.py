@@ -18,14 +18,14 @@ def test_catalog_covers_each_destination_with_one_unique_robot_id():
 
 
 def test_prompt_lists_and_examples_follow_the_current_catalog(monkeypatch):
-    booth = replace(CATALOG[1], name='Test booth', aliases=('new alias',))
+    booth = replace(CATALOG[1], name='Test point', aliases=('new alias',))
     monkeypatch.setattr(prompts, 'CATALOG', (booth,))
     prompt = prompts.build_prompt('visitor input')
-    assert '- math_statistics: Test booth; aliases: new alias' in prompt
+    assert '- B: Test point; aliases: new alias' in prompt
     examples = [
         json.loads(line) for line in prompt.splitlines()
         if line.startswith('{"kind":"navigate"')
     ]
     assert examples == [{'kind': 'navigate', 'destination': booth.destination.value}]
-    assert CATALOG[0].destination.value not in prompt
-    assert CATALOG[0].name not in prompt
+    assert '- A: ' not in prompt
+    assert '- จุด A' not in prompt

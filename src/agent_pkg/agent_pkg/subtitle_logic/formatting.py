@@ -10,7 +10,7 @@ def format_navigation(navigation: NavigationSnapshot) -> str:
     phase = 'FAILED' if navigation.error_code else navigation.phase
     phrase = NAVIGATION_PHRASES.get(phase, NAVIGATION_PHRASES['UNKNOWN'])
     destination = next((
-        f'บูธ{booth.name}' for booth in CATALOG
+        booth.name for booth in CATALOG
         if booth.robot_id == navigation.destination_id
     ), 'จุดหมาย')
     return phrase.format(destination=destination)

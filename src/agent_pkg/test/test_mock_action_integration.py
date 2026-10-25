@@ -29,7 +29,7 @@ class OfflineModel:
 
     def __init__(self, response=None):
         self.responses = response if isinstance(response, list) else [response or (
-            '{"kind":"navigate","destination":"computer_science"}'
+            '{"kind":"navigate","destination":"A"}'
         )]
         self.calls = 0
         self.prompts = []
@@ -65,8 +65,8 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
     rclpy.init(context=context)
     executor = SingleThreadedExecutor(context=context)
     model = OfflineModel([
-        '{"kind":"navigate","destination":"computer_science"}',
-        '{"kind":"navigate","destination":"math_statistics"}',
+        '{"kind":"navigate","destination":"A"}',
+        '{"kind":"navigate","destination":"B"}',
     ])
     intent = IntentNode(model=model, context=context)
     robot = MockRobot(context=context, parameter_overrides=[
@@ -104,14 +104,14 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert requests[0].text == 'พาไปบูธคอม'
         assert intent_results[0].request_id == requests[0].request_id
         assert intent_results[0].status == IntentResult.NAVIGATE
-        assert intent_results[0].destination_id == 'booth_09'
+        assert intent_results[0].destination_id == 'A'
         navigating = [state for state in states if state.phase == 'NAVIGATING']
         assert len(navigating) >= 2
         assert all(not state.ready_for_goal for state in navigating)
         assert len({(s.stamp.sec, s.stamp.nanosec) for s in navigating}) >= 2
         assert states[-1].phase == 'ARRIVED'
         assert not states[-1].ready_for_goal
-        assert states[-1].destination_id == 'booth_09'
+        assert states[-1].destination_id == 'A'
         assert states[-1].request_id == requests[0].request_id
         assert sender.publish_text('พาไปบูธคณิต') is True
         spin_until(executor, lambda: (
@@ -121,20 +121,20 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
             and intent.controller._active is None
             and any(
                 state.phase == 'ARRIVED'
-                and state.destination_id == 'booth_10'
+                and state.destination_id == 'B'
                 and state.request_id == requests[1].request_id
                 for state in states
             )
         ))
         assert intent_results[1].request_id == requests[1].request_id
         assert intent_results[1].status == IntentResult.NAVIGATE
-        assert intent_results[1].destination_id == 'booth_10'
+        assert intent_results[1].destination_id == 'B'
         assert len(robot._seen_request_ids) == 2
         assert robot._phase == 'ARRIVED'
 
         for request_id, destination in (
-            (requests[0].request_id, 'booth_09'),
-            ('', 'booth_09'),
+            (requests[0].request_id, 'A'),
+            ('', 'A'),
             ('unknown', 'unknown'),
         ):
             rejected = client.send_goal_async(action_goal(
@@ -150,7 +150,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         )
         spin_until(executor, home.done)
         assert home.result().accepted
-        busy = client.send_goal_async(action_goal('busy-retry', 'booth_10'))
+        busy = client.send_goal_async(action_goal('busy-retry', 'B'))
         spin_until(executor, busy.done)
         assert not busy.result().accepted
         home_result = home.result().get_result_async()
@@ -160,7 +160,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert len(feedback) >= 2
         spin_until(executor, lambda: states[-1].phase == 'HOME' and states[-1].ready_for_goal)
 
-        trip = client.send_goal_async(action_goal('busy-retry', 'booth_10'))
+        trip = client.send_goal_async(action_goal('busy-retry', 'B'))
         spin_until(executor, trip.done)
         assert trip.result().accepted
         trip_result = trip.result().get_result_async()
@@ -188,7 +188,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
 
 
 @pytest.mark.parametrize('response,outcome', [
-    ('{"kind":"navigate","destination":"computer_science"}', 'Navigate'),
+    ('{"kind":"navigate","destination":"A"}', 'Navigate'),
     ('{"kind":"clarify","question":"บูธไหน"}', 'Clarify'),
     ('{"kind":"unsupported","explanation":"นำทางได้เฉพาะบูธ"}', 'Unsupported'),
 ])
@@ -236,8 +236,8 @@ def test_official_text_input_interprets_repeated_requests_without_robot(
 
 @pytest.mark.parametrize('response,status,destination,message,error_code', [
     (
-        '{"kind":"navigate","destination":"computer_science"}',
-        IntentResult.NAVIGATE, 'booth_09', '', '',
+        '{"kind":"navigate","destination":"A"}',
+        IntentResult.NAVIGATE, 'A', '', '',
     ),
     (
         '{"kind":"clarify","question":"บูธไหน"}',

@@ -30,21 +30,21 @@ def test_unknown_split_is_rejected():
 def test_evaluation_checks_kind_and_destination():
     """Count a wrong destination as a mismatch despite a matching kind."""
     cases = (
-        Case('go to CS', 'navigate', 'computer_science'),
-        Case('go to maths', 'navigate', 'math_statistics'),
+        Case('go to A', 'navigate', 'A'),
+        Case('go to B', 'navigate', 'B'),
         Case('choose a booth', 'clarify'),
         Case('unsupported place', 'unsupported'),
     )
     answers = iter([
-        {'kind': 'navigate', 'destination': 'computer_science'},
-        {'kind': 'navigate', 'destination': 'computer_science'},
+        {'kind': 'navigate', 'destination': 'A'},
+        {'kind': 'navigate', 'destination': 'A'},
         {'kind': 'clarify', 'question': 'Which booth?'},
         {'kind': 'unsupported', 'explanation': 'Not supported'},
     ])
     results = evaluate(cases, lambda _: json.dumps(next(answers)))
     assert [row['passed'] for row in results] == [True, False, True, True]
-    assert results[1]['actual'] == ('navigate', 'computer_science')
-    assert results[1]['expected'] == ('navigate', 'math_statistics')
+    assert results[1]['actual'] == ('navigate', 'A')
+    assert results[1]['expected'] == ('navigate', 'B')
 
 
 def test_provider_failure_is_a_failed_case():
@@ -52,7 +52,7 @@ def test_provider_failure_is_a_failed_case():
     def broken(_):
         raise TimeoutError('simulated')
 
-    results = evaluate((Case('go', 'navigate', 'computer_science'),), broken)
+    results = evaluate((Case('go', 'navigate', 'A'),), broken)
     assert results[0]['actual'] == ('failed', None)
     assert results[0]['passed'] is False
 

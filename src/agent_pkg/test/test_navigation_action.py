@@ -35,8 +35,9 @@ def completed(value):
 
 
 @pytest.mark.parametrize('destination,destination_id', [
-    (Destination.COMPUTER_SCIENCE, 'booth_09'),
-    (Destination.MATH_STATISTICS, 'booth_10'),
+    (Destination.A, 'A'),
+    (Destination.B, 'B'),
+    (Destination.C, 'C'),
 ])
 def test_send_returns_original_future_for_approved_goal(action, destination, destination_id):
     adapter, client = action
@@ -53,11 +54,11 @@ def test_send_returns_original_future_for_approved_goal(action, destination, des
 def test_each_goal_gets_a_fresh_deadline(action):
     adapter, client = action
     request = Request('visitor-1', 'metadata-only', 'คอม')
-    adapter.send(request, Destination.COMPUTER_SCIENCE)
+    adapter.send(request, Destination.A)
     first, = client.send_goal_async.call_args.args
     first_deadline = (first.valid_until.sec, first.valid_until.nanosec)
     adapter._node.get_clock().now.return_value.nanoseconds = 8_000_000_123
-    adapter.send(request, Destination.MATH_STATISTICS)
+    adapter.send(request, Destination.B)
     second, = client.send_goal_async.call_args.args
     assert (second.valid_until.sec, second.valid_until.nanosec) == (38, 123)
     assert first_deadline == (31, 234_567_890)
@@ -142,6 +143,6 @@ def test_send_failure_propagates_without_retry(action):
     error = RuntimeError('acceptance unknown')
     client.send_goal_async.side_effect = error
     with pytest.raises(RuntimeError) as raised:
-        adapter.send(Request('id', 's', 'คอม'), Destination.COMPUTER_SCIENCE)
+        adapter.send(Request('id', 's', 'จุด A'), Destination.A)
     assert raised.value is error
     client.send_goal_async.assert_called_once()

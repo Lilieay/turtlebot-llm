@@ -43,7 +43,7 @@ IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
             'valid_until': 'builtin_interfaces/Time',
         },
         {
-            'request_id': 'visitor-1', 'destination_id': 'booth_09',
+            'request_id': 'visitor-1', 'destination_id': 'A',
             'valid_until': pytest.importorskip('builtin_interfaces.msg').Time(
                 sec=42, nanosec=123,
             ),

@@ -1,4 +1,4 @@
-"""The supported visitor booths and their approved Robot destination IDs."""
+"""The supported visitor destinations and their approved Robot IDs."""
 
 from dataclasses import dataclass
 from enum import Enum
@@ -7,8 +7,9 @@ from enum import Enum
 class Destination(Enum):
     """Visitor destinations; system return-home is deliberately excluded."""
 
-    COMPUTER_SCIENCE = 'computer_science'
-    MATH_STATISTICS = 'math_statistics'
+    A = 'A'
+    B = 'B'
+    C = 'C'
 
 
 @dataclass(frozen=True)
@@ -23,16 +24,24 @@ class Booth:
 
 CATALOG = (
     Booth(
-        destination=Destination.COMPUTER_SCIENCE,
-        name='วิทยาการคอมพิวเตอร์',
-        aliases=('คอม', 'คอมพิวเตอร์', 'CS', 'บูธ 09'),
-        robot_id='booth_09',
+        destination=Destination.A,
+        name='จุด A',
+        aliases=(
+            'A', 'เอ', 'start', 'จุดเริ่มต้น', 'กลับจุดเริ่มต้น', 'กลับ start',
+        ),
+        robot_id='A',
     ),
     Booth(
-        destination=Destination.MATH_STATISTICS,
-        name='คณิตศาสตร์และสถิติ',
-        aliases=('คณิต', 'สถิติ', 'บูธ 10'),
-        robot_id='booth_10',
+        destination=Destination.B,
+        name='จุด B',
+        aliases=('B', 'บี'),
+        robot_id='B',
+    ),
+    Booth(
+        destination=Destination.C,
+        name='จุด C',
+        aliases=('C', 'ซี'),
+        robot_id='C',
     ),
 )
 

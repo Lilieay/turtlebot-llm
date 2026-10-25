@@ -13,20 +13,24 @@ import pytest
     ('response', 'expected'),
     [
         (
-            '{"kind":"navigate","destination":"computer_science"}',
-            Navigate(Destination.COMPUTER_SCIENCE),
+            '{"kind":"navigate","destination":"A"}',
+            Navigate(Destination.A),
         ),
         (
-            '{"kind":"navigate","destination":"math_statistics"}',
-            Navigate(Destination.MATH_STATISTICS),
+            '{"kind":"navigate","destination":"B"}',
+            Navigate(Destination.B),
         ),
         (
-            '{"kind":"clarify","question":"ต้องการไปบูธไหนครับ"}',
-            Clarify('ต้องการไปบูธไหนครับ'),
+            '{"kind":"navigate","destination":"C"}',
+            Navigate(Destination.C),
         ),
         (
-            '{"kind":"unsupported","explanation":"ไม่มีบูธนี้ครับ"}',
-            Unsupported('ไม่มีบูธนี้ครับ'),
+            '{"kind":"clarify","question":"ต้องการไปจุดไหนครับ"}',
+            Clarify('ต้องการไปจุดไหนครับ'),
+        ),
+        (
+            '{"kind":"unsupported","explanation":"ไม่มีจุดนี้ครับ"}',
+            Unsupported('ไม่มีจุดนี้ครับ'),
         ),
         (
             '{"kind":"navigate","destination":"start"}',
@@ -60,7 +64,7 @@ def test_empty_input_does_not_call_model():
 
     result = interpret('   ', complete)
 
-    assert result == Clarify('ต้องการไปบูธไหนครับ')
+    assert result == Clarify('ต้องการไปจุดไหนครับ')
     assert calls == []
 
 

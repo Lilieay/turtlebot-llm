@@ -1,35 +1,35 @@
 [
   {
-    "text": "พาไปบูธคอม",
+    "text": "พาไปจุด A",
     "kind": "navigate",
-    "destination": "computer_science"
+    "destination": "A"
   },
   {
-    "text": "ขอไปบูธคณิตศาสตร์และสถิติ",
+    "text": "ขอไปจุด B",
     "kind": "navigate",
-    "destination": "math_statistics"
+    "destination": "B"
   },
   {
-    "text": "ไป CS หน่อย",
+    "text": "ไปจุด C หน่อย",
     "kind": "navigate",
-    "destination": "computer_science"
+    "destination": "C"
   },
   {
-    "text": "ไปบูธ 10",
+    "text": "ไปจุด B",
     "kind": "navigate",
-    "destination": "math_statistics"
+    "destination": "B"
   },
   {
-    "text": "ไม่ไปคอม ขอไปคณิต",
+    "text": "ไม่ไปจุด A ขอไปจุด C",
     "kind": "navigate",
-    "destination": "math_statistics"
+    "destination": "C"
   },
   {
-    "text": "พาไปบูธหน่อย",
+    "text": "พาไปจุดไหนก็ได้",
     "kind": "clarify"
   },
   {
-    "text": "พาไปคอมแล้วไปคณิต",
+    "text": "พาไปจุด A แล้วไปจุด B",
     "kind": "clarify"
   },
   {
@@ -42,6 +42,7 @@
   },
   {
     "text": "กลับ start",
-    "kind": "unsupported"
+    "kind": "navigate",
+    "destination": "A"
   }
 ]

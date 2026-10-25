@@ -39,6 +39,7 @@ class Failed:
 
     code: str
     exception_type: str | None = None
+    message: str = ''
 
 
 Decision = Navigate | Clarify | Unsupported | Failed
@@ -111,7 +112,7 @@ def interpret(
     if not isinstance(text, str) or len(text) > MAX_INPUT_LENGTH:
         return Failed('invalid_input')
     if not text.strip():
-        return Clarify('ต้องการไปบูธไหนครับ')
+        return Clarify('ต้องการไปจุดไหนครับ')
 
     try:
         raw = complete(build_prompt(text))

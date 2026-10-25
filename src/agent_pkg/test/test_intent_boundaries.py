@@ -14,8 +14,8 @@ import pytest
 
 
 @pytest.mark.parametrize('raw', [
-    '{"kind":"navigate","destination":"start","destination":"computer_science"}',
-    '{"kind":"clarify","kind":"navigate","destination":"computer_science"}',
+    '{"kind":"navigate","destination":"start","destination":"A"}',
+    '{"kind":"clarify","kind":"navigate","destination":"A"}',
     '{"kind":"navigate","destination":{"nested":1,"nested":2}}',
 ])
 def test_duplicate_keys_fail(raw):
@@ -33,7 +33,8 @@ def test_excessive_nesting_fails_without_raising():
     '{"kind":true}',
     '{"kind":"navigate","destination":[]}',
     '{"kind":"navigate","destination":{}}',
-    '{"kind":"navigate","destination":"computer_science","extra":1}',
+    '{"kind":"navigate","destination":"A","extra":1}',
+    '{"kind":"navigate","destination":"start"}',
     '{"kind":"clarify","question":true}',
     '{"kind":"clarify","question":" "}',
     '{"kind":"unsupported","explanation":{}}',
