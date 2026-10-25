@@ -1,11 +1,13 @@
 """Compose captions from fresh Robot state and source image descriptions."""
 
 from agent_pkg.subtitle_logic.formatting import format_navigation
-from agent_pkg.subtitle_logic.models import Caption, NavigationSnapshot, SceneSnapshot
+from agent_pkg.subtitle_logic.models import (
+    Caption, NavigationSnapshot, RequestNotice, SceneSnapshot,
+)
 
 
 class SubtitleComposer:
-    """Own the latest accepted sources and strictly deduplicate caption text."""
+    """Own the latest accepted sources and deduplicate by visible identity."""
 
     def __init__(
         self, *, navigation_freshness_ns: int,
@@ -20,7 +22,8 @@ class SubtitleComposer:
         self._max_ttl_ns = max_ttl_ns
         self._navigation: NavigationSnapshot | None = None
         self._scene: SceneSnapshot | None = None
-        self._last_text = ''
+        self._notice: RequestNotice | None = None
+        self._last_key: tuple[str, str, str] | None = None
 
     def update_navigation(
         self, value: NavigationSnapshot, *, now_ns: int,
@@ -44,23 +47,49 @@ class SubtitleComposer:
             self._scene = value
         return self.tick(now_ns=now_ns)
 
+    def update_notice(self, value: RequestNotice, *, now_ns: int) -> Caption | None:
+        """Accept one fresh notice without renewing duplicate notice age."""
+        age_ns = now_ns - value.stamp_ns
+        if not (0 < value.stamp_ns <= now_ns and 0 <= age_ns < self._max_ttl_ns):
+            return self.tick(now_ns=now_ns)
+        current = self._notice
+        if current is not None and value.stamp_ns < current.stamp_ns:
+            return self.tick(now_ns=now_ns)
+        if current != value:
+            self._notice = value
+        return self.tick(now_ns=now_ns)
+
     def tick(self, *, now_ns: int) -> Caption | None:
         """Return a caption only when text changes, including one final clear."""
         caption = self._compose(now_ns=now_ns)
-        if caption.text == self._last_text:
+        if not caption.text and self._last_key is None:
             return None
-        self._last_text = caption.text
+        key = (caption.text, caption.request_id, caption.observation_id)
+        if key == self._last_key:
+            return None
+        self._last_key = key
         return caption
 
     def _compose(self, *, now_ns: int) -> Caption:
+        navigation = self._navigation
+        if navigation is not None:
+            age = now_ns - navigation.stamp_ns
+            if 0 <= age < self._navigation_freshness_ns and (
+                navigation.error_code != 0
+                or navigation.phase not in ('READY', 'HOME', 'ARRIVED')
+            ):
+                self._notice = None
         parts = []
+        fault = False
         remaining = [self._max_ttl_ns]
         request_id = ''
         observation_id = ''
-        navigation = self._navigation
         if navigation is not None:
             age_ns = now_ns - navigation.stamp_ns
             if 0 <= age_ns < self._navigation_freshness_ns:
+                fault = navigation.error_code != 0 or navigation.phase not in (
+                    'READY', 'HOME', 'ARRIVED',
+                )
                 parts.append(format_navigation(navigation))
                 remaining.append(self._navigation_freshness_ns - age_ns)
                 request_id = navigation.request_id
@@ -71,6 +100,14 @@ class SubtitleComposer:
                 parts.append(scene.description.strip())
                 remaining.append(self._scene_freshness_ns - age_ns)
                 observation_id = scene.observation_id
+        notice = self._notice
+        if (
+            notice is not None
+            and 0 <= now_ns - notice.stamp_ns < self._max_ttl_ns
+            and not fault
+        ):
+            ttl = self._max_ttl_ns - (now_ns - notice.stamp_ns)
+            return Caption(now_ns, notice.text, ttl, request_id=notice.request_id)
         text = ' · '.join(parts)
         return Caption(
             stamp_ns=now_ns, text=text, ttl_ns=min(remaining) if text else 0,

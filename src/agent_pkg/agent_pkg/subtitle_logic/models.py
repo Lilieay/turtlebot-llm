@@ -24,6 +24,15 @@ class SceneSnapshot:
 
 
 @dataclass(frozen=True)
+class RequestNotice:
+    """A fixed request rejection message retaining its source identity."""
+
+    stamp_ns: int
+    request_id: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Caption:
     """One text change, or an empty text and zero TTL to clear it."""
 

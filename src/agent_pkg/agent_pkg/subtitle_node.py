@@ -3,14 +3,17 @@
 import math
 
 from agent_pkg.catalog.settings import (
-    NAVIGATION_STATE_TOPIC, POLL_INTERVAL_SEC, SCENE_TOPIC,
+    INTENT_RESULT_TOPIC, NAVIGATION_STATE_TOPIC, POLL_INTERVAL_SEC, SCENE_TOPIC,
     SUBTITLE_MAX_TTL_SEC, SUBTITLE_NAVIGATION_FRESHNESS_SEC,
     SUBTITLE_SCENE_FRESHNESS_SEC, SUBTITLE_TOPIC,
 )
+from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
 from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns
 from agent_pkg.subtitle_logic.composer import SubtitleComposer
-from agent_pkg.subtitle_logic.models import NavigationSnapshot, SceneSnapshot
-from ai_interfaces.msg import NavigationState, SceneObservation, Subtitle
+from agent_pkg.subtitle_logic.models import (
+    NavigationSnapshot, RequestNotice, SceneSnapshot,
+)
+from ai_interfaces.msg import IntentResult, NavigationState, SceneObservation, Subtitle
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -29,6 +32,9 @@ class SubtitleNode(Node):
         )
         self._scene_subscription = self.create_subscription(
             SceneObservation, SCENE_TOPIC, self._on_scene, 10,
+        )
+        self._intent_subscription = self.create_subscription(
+            IntentResult, INTENT_RESULT_TOPIC, self._on_intent_result, 10,
         )
         self._timer = self.create_timer(POLL_INTERVAL_SEC, self._on_timer)
 
@@ -76,6 +82,24 @@ class SubtitleNode(Node):
         caption = self.composer.update_scene(SceneSnapshot(
             stamp_ns=stamp_ns, description=message.description,
             observation_id=message.observation_id,
+        ), now_ns=self.get_clock().now().nanoseconds)
+        self._publish(caption)
+
+    def _on_intent_result(self, message):
+        code = message.error_code
+        if (
+            message.status != IntentResult.FAILED
+            or code not in REQUEST_FAILURE_MESSAGES
+        ):
+            return
+        try:
+            stamp_ns = timestamp_ns(message.stamp)
+        except ValueError:
+            self.get_logger().warning('Ignored intent notice with invalid timestamp')
+            return
+        caption = self.composer.update_notice(RequestNotice(
+            stamp_ns=stamp_ns, request_id=message.request_id,
+            text=REQUEST_FAILURE_MESSAGES[code],
         ), now_ns=self.get_clock().now().nanoseconds)
         self._publish(caption)
 

@@ -16,7 +16,10 @@ _messages = pytest.importorskip('ai_interfaces.msg')
 NavigationState = _messages.NavigationState
 SceneObservation = _messages.SceneObservation
 Subtitle = _messages.Subtitle
+IntentResult = _messages.IntentResult
 
+from agent_pkg.catalog.settings import INTENT_RESULT_TOPIC  # noqa: E402
+from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES  # noqa: E402
 from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns  # noqa: E402, I100
 from agent_pkg.subtitle_node import SubtitleNode  # noqa: E402
 from agent_pkg.testing.subtitle_input_node import SubtitleInputNode  # noqa: E402
@@ -53,6 +56,9 @@ def ros_subtitles():
     captions = []
     states = []
     scenes = []
+    observer.create_subscription(
+        IntentResult, INTENT_RESULT_TOPIC, lambda _: None, 10,
+    )
     observer.create_subscription(Subtitle, '/vr/subtitle', captions.append, 10)
     observer.create_subscription(NavigationState, '/robot/navigation_state', states.append, 10)
     observer.create_subscription(SceneObservation, '/vlm/scene', scenes.append, 10)
@@ -91,10 +97,10 @@ def test_actual_messages_capture_clock_dedup_fallback_and_clear(ros_subtitles):
     assert captions[-1].observation_id == scenes[-1].observation_id
     assert 0 < timestamp_ns(captions[-1].ttl) <= 150_000_000
 
-    assert sender.publish_navigation('NAVIGATING', 'booth_09')
+    assert sender.publish_navigation('NAVIGATING', 'A')
     spin_until(executor, lambda: len(captions) == 2 and len(states) == 1)
     combined = captions[-1]
-    assert combined.text == 'กำลังนำทางไปบูธวิทยาการคอมพิวเตอร์ · เห็นคนอยู่ด้านหน้า'
+    assert combined.text == 'กำลังนำทางไปจุด A · เห็นคนอยู่ด้านหน้า'
     assert combined.request_id == states[-1].request_id
     assert combined.observation_id == scenes[-1].observation_id
     expiry_ns = timestamp_ns(combined.stamp) + timestamp_ns(combined.ttl)
@@ -102,7 +108,7 @@ def test_actual_messages_capture_clock_dedup_fallback_and_clear(ros_subtitles):
     assert expiry_ns <= timestamp_ns(scenes[-1].header.stamp) + 1_800_000_000
 
     spin_for(executor, 0.2)
-    assert sender.publish_navigation('NAVIGATING', 'booth_09')
+    assert sender.publish_navigation('NAVIGATING', 'A')
     assert sender.publish_scene('เห็นคนอยู่ด้านหน้า')
     spin_until(executor, lambda: len(states) == 2 and len(scenes) == 3)
     spin_for(executor, 0.1)
@@ -147,6 +153,24 @@ def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles
     assert [caption.text for caption in captions] == ['พร้อมนำทาง']
 
 
+def test_failed_intent_result_publishes_fixed_notice_with_rejected_request_id(ros_subtitles):
+    executor, bridge, sender, captions, states, scenes = ros_subtitles
+    notice_publisher = sender.create_publisher(
+        IntentResult, INTENT_RESULT_TOPIC, 10,
+    )
+    notice = IntentResult()
+    notice.stamp = sender.get_clock().now().to_msg()
+    notice.request_id = 'rejected-request'
+    notice.status = IntentResult.FAILED
+    notice.error_code = 'robot_busy'
+    notice.message = 'untrusted provider text'
+    notice_publisher.publish(notice)
+    spin_until(executor, lambda: len(captions) == 1)
+    assert captions[0].text == REQUEST_FAILURE_MESSAGES['robot_busy']
+    assert captions[0].request_id == 'rejected-request'
+    assert captions[0].observation_id == ''
+
+
 def test_interactive_commands_publish_once_and_validate_inputs(ros_subtitles):
     executor, bridge, sender, captions, states, scenes = ros_subtitles
     assert sender.handle_line('')
@@ -156,13 +180,13 @@ def test_interactive_commands_publish_once_and_validate_inputs(ros_subtitles):
     assert sender.handle_line('/nav UNKNOWN_PHASE')
     assert sender.handle_line('/nav NAVIGATING invented')
     assert sender.handle_line('/nav NAVIGATING')
-    assert sender.handle_line('/nav HOME booth_09')
+    assert sender.handle_line('/nav HOME A')
     assert sender.handle_line('/old')
     assert sender.handle_line('/unknown')
     spin_for(executor, 0.1)
     assert states == scenes == captions == []
     for command in (
-        '/nav NAVIGATING booth_09', '/nav ARRIVED booth_09',
+        '/nav NAVIGATING A', '/nav ARRIVED A',
         '/nav RETURNING_HOME', '/nav HOME',
     ):
         assert sender.handle_line(command)

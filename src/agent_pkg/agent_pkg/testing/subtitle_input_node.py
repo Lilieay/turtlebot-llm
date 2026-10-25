@@ -12,7 +12,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
 HELP = (
-    '/nav NAVIGATING booth_09 | /nav ARRIVED booth_09 | '
+    '/nav NAVIGATING A | /nav ARRIVED B | '
     '/nav RETURNING_HOME | /nav HOME | /old TEXT | /help | /quit\n'
     'Other text publishes a fresh scene. Each command publishes once; '
     'subtitles expire unless you send fresh data.'
