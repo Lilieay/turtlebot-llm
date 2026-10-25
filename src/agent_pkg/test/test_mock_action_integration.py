@@ -18,8 +18,10 @@ _messages = pytest.importorskip('ai_interfaces.msg')
 NavigationState = _messages.NavigationState
 UserRequest = _messages.UserRequest
 IntentResult = _messages.IntentResult
+Subtitle = _messages.Subtitle
 
 from agent_pkg.intent_node import IntentNode  # noqa: E402, I100
+from agent_pkg.subtitle_node import SubtitleNode  # noqa: E402
 from agent_pkg.testing.mock_robot import MockRobot  # noqa: E402
 from agent_pkg.testing.text_input_node import TextInputNode  # noqa: E402
 
@@ -187,6 +189,85 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
     assert model.closed
 
 
+def test_robot_busy_request_reaches_subtitle_through_real_ros_path(monkeypatch):
+    """Verify admission failure flows through IntentResult into Subtitle."""
+    context = Context()
+    rclpy.init(context=context)
+    executor = SingleThreadedExecutor(context=context)
+    model = OfflineModel()
+    intent = IntentNode(model=model, context=context)
+    subtitles = SubtitleNode(context=context)
+    sender = Node('busy_path_source', context=context)
+    observer = Node('busy_path_observer', context=context)
+    send = Mock(side_effect=AssertionError('busy request must not send an Action'))
+    monkeypatch.setattr(intent.navigation, 'send', send)
+    state_publisher = sender.create_publisher(
+        NavigationState, '/robot/navigation_state', 10,
+    )
+    request_publisher = sender.create_publisher(
+        UserRequest, '/guide/user_request', 10,
+    )
+    results = []
+    captions = []
+    result_subscription = observer.create_subscription(
+        IntentResult, '/guide/intent_result', results.append, 10,
+    )
+    subtitle_subscription = observer.create_subscription(
+        Subtitle, '/vr/subtitle', captions.append, 10,
+    )
+    nodes = (intent, subtitles, sender, observer)
+    for node in nodes:
+        executor.add_node(node)
+    try:
+        spin_until(executor, lambda: (
+            state_publisher.get_subscription_count() >= 2
+            and request_publisher.get_subscription_count() >= 1
+        ))
+        state = NavigationState()
+        state.stamp = sender.get_clock().now().to_msg()
+        state.phase = 'NAVIGATING'
+        state.destination_id = 'A'
+        state.request_id = 'robot-trip'
+        state.ready_for_goal = False
+        state.error_code = 0
+        state_publisher.publish(state)
+        spin_until(executor, lambda: (
+            intent.controller._navigation is not None
+            and any('กำลังนำทางไปจุด A' in caption.text for caption in captions)
+        ))
+
+        request = UserRequest()
+        request.request_id = 'rejected-visitor-request'
+        request.session_id = 'session-1'
+        request.text = 'พาไปจุด B'
+        request_publisher.publish(request)
+        spin_until(executor, lambda: (
+            len(results) == 1
+            and any(caption.request_id == request.request_id for caption in captions)
+        ))
+        assert model.calls == 0
+        assert intent.controller._active is None
+        assert results[0].status == IntentResult.FAILED
+        assert results[0].error_code == 'robot_busy'
+        assert results[0].request_id == request.request_id
+        busy_caption = next(
+            caption for caption in captions
+            if caption.request_id == request.request_id
+        )
+        assert busy_caption.text == 'หุ่นยังไม่ว่าง กรุณารอให้จบงานก่อนครับ'
+        assert busy_caption.observation_id == ''
+        send.assert_not_called()
+    finally:
+        observer.destroy_subscription(result_subscription)
+        observer.destroy_subscription(subtitle_subscription)
+        intent.close()
+        for node in nodes:
+            executor.remove_node(node)
+            node.destroy_node()
+        executor.shutdown()
+        context.shutdown()
+
+
 @pytest.mark.parametrize('response,outcome', [
     ('{"kind":"navigate","destination":"A"}', 'Navigate'),
     ('{"kind":"clarify","question":"บูธไหน"}', 'Clarify'),
@@ -201,9 +282,14 @@ def test_official_text_input_interprets_repeated_requests_without_robot(
     model = OfflineModel(response)
     intent = IntentNode(model=model, context=context)
     sender = TextInputNode(context=context)
+    observer = Node('intent_without_robot_observer', context=context)
+    results = []
+    result_subscription = observer.create_subscription(
+        IntentResult, '/guide/intent_result', results.append, 10,
+    )
     send = Mock(side_effect=AssertionError('no Action may be sent without a Robot'))
     monkeypatch.setattr(intent.navigation, 'send', send)
-    for node in (intent, sender):
+    for node in (intent, sender, observer):
         executor.add_node(node)
     try:
         assert intent.controller._navigation is None
@@ -212,6 +298,7 @@ def test_official_text_input_interprets_repeated_requests_without_robot(
             assert sender.publish_text(text) is True
             spin_until(executor, lambda: (
                 model.calls == index and intent.controller._active is None
+                and len(results) == index
             ))
             assert text in model.prompts[-1]
             logged = capfd.readouterr()
@@ -221,12 +308,19 @@ def test_official_text_input_interprets_repeated_requests_without_robot(
             assert f'[intent_node]: Received request {published[1]}' in messages
             assert f'Intent outcome: {outcome}(' in messages
             if outcome == 'Navigate':
-                assert 'Dispatch blocked by Robot readiness or server' in messages
+                assert results[-1].status == IntentResult.FAILED
+                assert results[-1].error_code == 'robot_state_unknown'
+                assert results[-1].request_id == published[1]
+            elif outcome == 'Clarify':
+                assert results[-1].status == IntentResult.CLARIFY
+            else:
+                assert results[-1].status == IntentResult.UNSUPPORTED
             assert intent.controller._navigation is None
             send.assert_not_called()
     finally:
         intent.close()
-        for node in (intent, sender):
+        observer.destroy_subscription(result_subscription)
+        for node in (intent, sender, observer):
             executor.remove_node(node)
             node.destroy_node()
         executor.shutdown()
@@ -237,7 +331,9 @@ def test_official_text_input_interprets_repeated_requests_without_robot(
 @pytest.mark.parametrize('response,status,destination,message,error_code', [
     (
         '{"kind":"navigate","destination":"A"}',
-        IntentResult.NAVIGATE, 'A', '', '',
+        IntentResult.FAILED, '',
+        'ยังยืนยันสถานะหุ่นไม่ได้ กรุณาลองใหม่เมื่อหุ่นพร้อมครับ',
+        'robot_state_unknown',
     ),
     (
         '{"kind":"clarify","question":"บูธไหน"}',

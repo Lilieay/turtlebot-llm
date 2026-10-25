@@ -205,6 +205,48 @@ def test_fault_clears_notice_and_has_priority(composer):
     assert composer.tick(now_ns=1050) is None
 
 
+@pytest.mark.parametrize('phase', ['NAVIGATING', 'RETURNING_HOME'])
+def test_request_notice_overlays_normal_robot_motion_and_survives_heartbeat(
+    composer, phase,
+):
+    assert composer.update_navigation(
+        NavigationSnapshot(1000, phase, 'A', 'robot-request'), now_ns=1000,
+    ) is not None
+    notice = RequestNotice(1010, 'rejected-request', 'หุ่นยังไม่ว่าง')
+    assert composer.update_notice(notice, now_ns=1010) == Caption(
+        1010, 'หุ่นยังไม่ว่าง', 300, request_id='rejected-request',
+    )
+    assert composer.update_navigation(
+        NavigationSnapshot(1020, phase, 'A', 'robot-request'), now_ns=1020,
+    ) is None
+    assert composer.update_navigation(
+        NavigationSnapshot(1300, phase, 'A', 'robot-request'), now_ns=1300,
+    ) is None
+    assert composer.tick(now_ns=1310) == Caption(
+        1310,
+        'กำลังนำทางไปจุด A' if phase == 'NAVIGATING' else 'กำลังกลับจุดรอ',
+        90, request_id='robot-request',
+    )
+
+
+def test_repeated_request_with_new_publish_stamp_keeps_original_notice_deadline(composer):
+    composer = SubtitleComposer(
+        navigation_freshness_ns=1000, scene_freshness_ns=1000, max_ttl_ns=300,
+    )
+    composer.update_scene(SceneSnapshot(1000, 'ภาพสด', 'image'), now_ns=1000)
+    first = RequestNotice(1010, 'same-request', 'กำลังประมวลผล')
+    assert composer.update_notice(first, now_ns=1010) == Caption(
+        1010, 'กำลังประมวลผล', 300, request_id='same-request',
+    )
+    assert composer.update_notice(
+        RequestNotice(1200, 'same-request', 'กำลังประมวลผล'), now_ns=1200,
+    ) is None
+    assert composer.tick(now_ns=1309) is None
+    assert composer.tick(now_ns=1310) == Caption(
+        1310, 'ภาพสด', 300, observation_id='image',
+    )
+
+
 def test_notice_dedup_preserves_age_and_request_identity(composer):
     notice = RequestNotice(1010, 'first', 'กำลังประมวลผล')
     assert composer.update_notice(notice, now_ns=1010).request_id == 'first'

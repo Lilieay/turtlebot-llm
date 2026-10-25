@@ -55,6 +55,12 @@ class SubtitleComposer:
         current = self._notice
         if current is not None and value.stamp_ns < current.stamp_ns:
             return self.tick(now_ns=now_ns)
+        if (
+            current is not None
+            and current.request_id == value.request_id
+            and current.text == value.text
+        ):
+            return self.tick(now_ns=now_ns)
         if current != value:
             self._notice = value
         return self.tick(now_ns=now_ns)
@@ -72,13 +78,12 @@ class SubtitleComposer:
 
     def _compose(self, *, now_ns: int) -> Caption:
         navigation = self._navigation
-        if navigation is not None:
-            age = now_ns - navigation.stamp_ns
-            if 0 <= age < self._navigation_freshness_ns and (
-                navigation.error_code != 0
-                or navigation.phase not in ('READY', 'HOME', 'ARRIVED')
-            ):
-                self._notice = None
+        navigation_is_fresh = (
+            navigation is not None
+            and 0 <= now_ns - navigation.stamp_ns < self._navigation_freshness_ns
+        )
+        if navigation_is_fresh and self._navigation_is_fault(navigation):
+            self._notice = None
         parts = []
         fault = False
         remaining = [self._max_ttl_ns]
@@ -87,9 +92,7 @@ class SubtitleComposer:
         if navigation is not None:
             age_ns = now_ns - navigation.stamp_ns
             if 0 <= age_ns < self._navigation_freshness_ns:
-                fault = navigation.error_code != 0 or navigation.phase not in (
-                    'READY', 'HOME', 'ARRIVED',
-                )
+                fault = self._navigation_is_fault(navigation)
                 parts.append(format_navigation(navigation))
                 remaining.append(self._navigation_freshness_ns - age_ns)
                 request_id = navigation.request_id
@@ -112,4 +115,11 @@ class SubtitleComposer:
         return Caption(
             stamp_ns=now_ns, text=text, ttl_ns=min(remaining) if text else 0,
             request_id=request_id, observation_id=observation_id,
+        )
+
+    @staticmethod
+    def _navigation_is_fault(navigation: NavigationSnapshot) -> bool:
+        """Return whether fresh navigation state must outrank a request notice."""
+        return navigation.error_code != 0 or navigation.phase not in (
+            'READY', 'HOME', 'ARRIVED', 'NAVIGATING', 'RETURNING_HOME',
         )

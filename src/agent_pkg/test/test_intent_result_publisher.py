@@ -66,6 +66,11 @@ class FakeNode:
         Failed('invalid_json', 'ValueError'), IntentResult.FAILED, '', '',
         'invalid_json',
     ),
+    (
+        Failed('robot_busy', message='หุ่นยังไม่ว่าง กรุณารอให้จบงานก่อนครับ'),
+        IntentResult.FAILED, '', 'หุ่นยังไม่ว่าง กรุณารอให้จบงานก่อนครับ',
+        'robot_busy',
+    ),
 ])
 def test_publish_maps_decisions_without_leaking_exception_type(
     decision, status, destination, message, error_code,

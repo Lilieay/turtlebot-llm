@@ -112,20 +112,20 @@ def test_actual_messages_capture_clock_dedup_fallback_and_clear(ros_subtitles):
     assert sender.publish_scene('เห็นคนอยู่ด้านหน้า')
     spin_until(executor, lambda: len(states) == 2 and len(scenes) == 3)
     spin_for(executor, 0.1)
-    assert len(captions) == 2
+    assert len(captions) == 4
     assert states[0].request_id != states[1].request_id
     assert timestamp_ns(states[1].stamp) > timestamp_ns(states[0].stamp)
     assert scenes[1].observation_id != scenes[2].observation_id
-    spin_until(executor, lambda: len(captions) == 3)
+    spin_until(executor, lambda: len(captions) == 5)
     assert captions[-1].text == 'เห็นคนอยู่ด้านหน้า'
     assert captions[-1].request_id == ''
     assert captions[-1].observation_id == scenes[-1].observation_id
-    spin_until(executor, lambda: len(captions) == 4)
+    spin_until(executor, lambda: len(captions) == 6)
     assert captions[-1].text == ''
     assert timestamp_ns(captions[-1].ttl) == 0
     assert captions[-1].request_id == captions[-1].observation_id == ''
     spin_for(executor, 0.15)
-    assert len(captions) == 4
+    assert len(captions) == 6
 
 
 def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles):
