@@ -8,6 +8,7 @@ from enum import auto, Enum
 import math
 import time
 
+from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
 from agent_pkg.intent_logic.interpreter import (
     Decision, Failed, Navigate, interpret,
 )
@@ -98,13 +99,43 @@ class IntentController:
         if self._closed:
             return
         if self._active is not None:
-            self._logger.warning('Busy: request was not accepted')
+            active = self._active
+            if (
+                active.request.request_id == request.request_id
+                and active.request.session_id == request.session_id
+            ):
+                return
+            if request.request_id in self._sent_request_ids:
+                self._report_failure(request, 'duplicate_request_id')
+                return
+            code = {
+                Phase.THINKING: 'request_busy',
+                Phase.SENDING: 'robot_busy',
+                Phase.RUNNING: 'robot_busy',
+                Phase.UNCERTAIN: 'request_uncertain',
+            }[active.phase]
+            self._report_failure(request, code)
+            return
+        if self._navigation_busy():
+            self._report_failure(request, 'robot_busy')
             return
         inference = self._worker.submit(
             interpret, request.text, self._model.complete,
         )
         self._active = ActiveRequest(request, Phase.THINKING, inference=inference)
         self._logger.info(f'Accepted request {request.request_id}')
+
+    def _navigation_busy(self) -> bool:
+        state = self._navigation
+        return (
+            state is not None
+            and 0 <= self._now_ns() - state.stamp_ns <= self._freshness_ns
+            and state.phase in ('NAVIGATING', 'RETURNING_HOME')
+        )
+
+    def _report_failure(self, request: Request, code: str) -> None:
+        message = REQUEST_FAILURE_MESSAGES.get(code, '')
+        self._report(request, Failed(code, message=message))
 
     def _release(self, *, require_new_readiness: bool = False) -> None:
         if require_new_readiness:
@@ -157,24 +188,41 @@ class IntentController:
             self._release()
             return
         self._logger.info(f'Intent outcome: {decision}')
-        self._report(active.request, decision)
         if not isinstance(decision, Navigate):
+            self._report(active.request, decision)
             self._release()
             return
         if not valid_identifier(active.request.request_id):
             self._logger.warning('Dispatch blocked by invalid request ID')
+            self._report_failure(active.request, 'invalid_request_id')
             self._release()
             return
         if active.request.request_id in self._sent_request_ids:
             self._logger.warning('Dispatch blocked by duplicate request ID')
+            self._report_failure(active.request, 'duplicate_request_id')
             self._release()
             return
-        if not self._robot_ready() or not self._navigation_action.server_is_ready():
-            self._logger.warning(
-                'Dispatch blocked by Robot readiness or server',
-            )
+        if self._navigation_busy():
+            self._report_failure(active.request, 'robot_busy')
             self._release()
             return
+        state = self._navigation
+        if (
+            state is None or state.stamp_ns > self._now_ns()
+            or self._now_ns() - state.stamp_ns > self._freshness_ns
+        ):
+            self._report_failure(active.request, 'robot_state_unknown')
+            self._release()
+            return
+        if not self._robot_ready():
+            self._report_failure(active.request, 'robot_not_ready')
+            self._release()
+            return
+        if not self._navigation_action.server_is_ready():
+            self._report_failure(active.request, 'navigation_unavailable')
+            self._release()
+            return
+        self._report(active.request, decision)
         active.phase = Phase.SENDING
         active.wait_deadline = self._monotonic() + self._response_timeout
         self._sent_request_ids.append(active.request.request_id)

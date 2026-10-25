@@ -5,7 +5,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 from agent_pkg.intent_logic.controller import IntentController, Phase
-from agent_pkg.intent_logic.interpreter import Failed
+from agent_pkg.intent_logic.interpreter import Failed, Navigate
 from agent_pkg.intent_logic.policy import DispatchPolicy, Request, RobotState
 import pytest
 
@@ -15,7 +15,7 @@ class FakeModel:
 
     def __init__(self, response=None, gate=None):
         self.response = response or (
-            '{"kind":"navigate","destination":"computer_science"}'
+            '{"kind":"navigate","destination":"A"}'
         )
         self.gate = gate
         self.started = Event()
@@ -146,7 +146,7 @@ def test_repeated_clarification_id_is_interpreted_each_time(make_controller):
 
 
 @pytest.mark.parametrize('response,expected_name', [
-    ('{"kind":"navigate","destination":"computer_science"}', 'Navigate'),
+    ('{"kind":"navigate","destination":"A"}', 'Navigate'),
     ('{"kind":"clarify","question":"บูธไหน"}', 'Clarify'),
     ('{"kind":"unsupported","explanation":"นำทางได้เฉพาะบูธ"}', 'Unsupported'),
     ('not json', 'Failed'),
@@ -168,15 +168,18 @@ def test_reports_each_interpretation_once(
     assert len(navigation.sent) == (1 if expected_name == 'Navigate' else 0)
 
 
-def test_reports_blocked_navigation_before_readiness_check(make_controller):
-    """Report an interpreted destination before the Robot readiness check."""
+def test_reports_blocked_navigation_as_failure_before_readiness_check(make_controller):
+    """Do not report a destination when Robot readiness blocks dispatch."""
     controller, navigation, _ = make_controller(ready_state=False)
     request = user_request()
     controller.receive_request(request)
     finish_inference(controller)
 
     assert len(controller.reported) == 1
-    assert type(controller.reported[0][1]).__name__ == 'Navigate'
+    assert controller.reported[0][1] == Failed(
+        'robot_state_unknown',
+        message='ยังยืนยันสถานะหุ่นไม่ได้ กรุณาลองใหม่เมื่อหุ่นพร้อมครับ',
+    )
     assert navigation.sent == []
 
 
@@ -225,6 +228,15 @@ def test_long_inference_stays_busy_then_dispatches_with_fresh_robot_state(make_c
     controller, navigation, clock = make_controller(model)
     controller.receive_request(user_request())
     assert model.started.wait(2)
+    rejected = user_request('busy-id')
+    controller.receive_request(rejected)
+    assert controller.reported == [(
+        rejected, Failed(
+            'request_busy',
+            message='กำลังประมวลผลคำสั่งก่อนหน้า กรุณารอสักครู่ครับ',
+        ),
+    )]
+    assert controller._active.request == user_request()
     clock.now_ns += 31_000_000_000
     controller.poll()
     controller.receive_request(user_request('busy-id'))
@@ -242,6 +254,62 @@ def test_long_inference_stays_busy_then_dispatches_with_fresh_robot_state(make_c
     assert navigation.sent[0][0].request_id == 'request-1'
 
 
+def test_busy_during_inference_reports_only_failure_and_preserves_active(make_controller):
+    gate = Event()
+    model = FakeModel(gate=gate)
+    controller, navigation, _ = make_controller(model)
+    original = user_request('original')
+    rejected = user_request('rejected')
+    controller.receive_request(original)
+    assert model.started.wait(2)
+    controller.receive_request(rejected)
+    assert controller.reported == [(
+        rejected, Failed(
+            'request_busy',
+            message='กำลังประมวลผลคำสั่งก่อนหน้า กรุณารอสักครู่ครับ',
+        ),
+    )]
+    assert controller._active.request == original
+    assert controller._active.phase is Phase.THINKING
+    assert len(model.calls) == 1
+    assert navigation.sent == []
+    gate.set()
+    finish_inference(controller)
+    assert len(controller.reported) == 2
+    assert isinstance(controller.reported[1][1], Navigate)
+
+
+def test_busy_state_appearing_during_inference_reports_failure_before_navigate(
+    make_controller,
+):
+    gate = Event()
+    model = FakeModel(gate=gate)
+    controller, navigation, clock = make_controller(model)
+    request = user_request('arrived-busy')
+    controller.receive_request(request)
+    assert model.started.wait(2)
+    clock.now_ns += 1
+    publish_ready(controller, clock.now_ns, phase='NAVIGATING', ready=False)
+    gate.set()
+    finish_inference(controller)
+    assert controller.reported == [(
+        request, Failed('robot_busy', message='หุ่นยังไม่ว่าง กรุณารอให้จบงานก่อนครับ'),
+    )]
+    assert navigation.sent == []
+
+
+def test_fresh_navigation_state_rejects_without_model_call(make_controller):
+    controller, navigation, clock = make_controller(ready_state=False)
+    publish_ready(controller, clock.now_ns, phase='NAVIGATING', ready=False)
+    rejected = user_request('busy-state')
+    controller.receive_request(rejected)
+    assert controller._model.calls == []
+    assert navigation.sent == []
+    assert controller.reported == [(
+        rejected, Failed('robot_busy', message='หุ่นยังไม่ว่าง กรุณารอให้จบงานก่อนครับ'),
+    )]
+
+
 @pytest.mark.parametrize('state', [
     ('HOME', False, 0),
     ('READY', True, 1),
@@ -255,10 +323,7 @@ def test_incoherent_ready_state_blocks_only_dispatch(make_controller, state):
     assert controller._active is None
     assert len(controller._model.calls) == 1
     assert navigation.sent == []
-    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
-    assert controller._logger.messages[-1] == (
-        'warning', 'Dispatch blocked by Robot readiness or server',
-    )
+    assert controller.reported[-1][1].code == 'robot_not_ready'
 
 
 def test_arrived_allows_next_booth_goal_even_when_robot_ready_flag_is_false(make_controller):
@@ -284,9 +349,7 @@ def test_home_only_policy_can_be_selected_without_changing_dispatch_flow(make_co
 
     assert navigation.sent == []
     assert controller._active is None
-    assert controller._logger.messages[-1] == (
-        'warning', 'Dispatch blocked by Robot readiness or server',
-    )
+    assert controller.reported[-1][1].code == 'robot_not_ready'
 
 
 def test_server_unavailable_blocks_only_dispatch(make_controller):
@@ -297,7 +360,7 @@ def test_server_unavailable_blocks_only_dispatch(make_controller):
     assert len(controller._model.calls) == 1
     assert controller._active is None
     assert navigation.sent == []
-    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+    assert controller.reported[-1][1].code == 'navigation_unavailable'
 
 
 def test_no_robot_state_still_interprets_and_logs_navigation(make_controller):
@@ -308,7 +371,7 @@ def test_no_robot_state_still_interprets_and_logs_navigation(make_controller):
     assert len(controller._model.calls) == 1
     assert controller._active is None
     assert navigation.sent == []
-    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+    assert controller.reported[-1][1].code == 'robot_state_unknown'
 
 
 def test_replayed_or_future_readiness_cannot_refresh_source_age(make_controller):
@@ -321,7 +384,7 @@ def test_replayed_or_future_readiness_cannot_refresh_source_age(make_controller)
     assert controller._active is None
     assert len(controller._model.calls) == 1
     assert navigation.sent == []
-    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
+    assert controller.reported[-1][1].code == 'robot_state_unknown'
 
 
 def test_robot_becoming_stale_during_model_work_blocks_dispatch(make_controller):
@@ -450,7 +513,7 @@ def test_model_exception_logs_class_without_provider_error_text(
     assert controller._logger.messages[-1] == (
         'info',
         "Intent outcome: Failed(code='model_error', "
-        f"exception_type='{error_type.__name__}')",
+            f"exception_type='{error_type.__name__}', message='')",
     )
     assert secret not in repr(controller._logger.messages)
 
@@ -547,10 +610,7 @@ def test_invalid_request_id_blocks_only_dispatch(make_controller, candidate):
     assert len(controller._model.calls) == 1
     assert controller._active is None
     assert navigation.sent == []
-    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
-    assert controller._logger.messages[-1] == (
-        'warning', 'Dispatch blocked by invalid request ID',
-    )
+    assert controller.reported[-1][1] == Failed('invalid_request_id')
 
 
 @pytest.mark.parametrize('response,outcome', [
@@ -634,10 +694,7 @@ def test_sent_id_is_interpreted_again_without_another_action(make_controller):
     assert len(controller._model.calls) == 2
     assert len(navigation.sent) == 1
     assert controller._active is None
-    assert controller._logger.messages[-2][1].startswith('Intent outcome: Navigate(')
-    assert controller._logger.messages[-1] == (
-        'warning', 'Dispatch blocked by duplicate request ID',
-    )
+    assert controller.reported[-1][1] == Failed('duplicate_request_id')
 
 
 def test_server_disappearing_during_inference_prevents_dispatch(make_controller):

@@ -44,6 +44,7 @@ class IntentResultPublisher:
         elif isinstance(decision, Failed):
             message.status = IntentResult.FAILED
             message.error_code = decision.code
+            message.message = decision.message
         else:
             raise TypeError(
                 f'Unsupported intent decision: {type(decision).__name__}',

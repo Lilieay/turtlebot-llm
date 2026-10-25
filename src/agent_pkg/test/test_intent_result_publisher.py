@@ -2,6 +2,11 @@
 
 from types import SimpleNamespace
 
+import pytest
+
+pytest.importorskip('rclpy')
+pytest.importorskip('ai_interfaces.msg')
+
 from agent_pkg.catalog.destinations import Destination  # noqa: E402
 from agent_pkg.intent_logic.interpreter import (  # noqa: E402
     Clarify, Failed, Navigate, Unsupported,
@@ -9,9 +14,6 @@ from agent_pkg.intent_logic.interpreter import (  # noqa: E402
 from agent_pkg.intent_logic.policy import Request  # noqa: E402
 from agent_pkg.output.intent_result import IntentResultPublisher  # noqa: E402
 
-import pytest
-
-pytest.importorskip('rclpy')
 IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
 Time = pytest.importorskip('builtin_interfaces.msg').Time
 
@@ -50,8 +52,8 @@ class FakeNode:
 
 @pytest.mark.parametrize('decision,status,destination,message,error_code', [
     (
-        Navigate(Destination.COMPUTER_SCIENCE), IntentResult.NAVIGATE,
-        'booth_09', '', '',
+        Navigate(Destination.A), IntentResult.NAVIGATE,
+        'A', '', '',
     ),
     (
         Clarify('บูธไหน'), IntentResult.CLARIFY, '', 'บูธไหน', '',

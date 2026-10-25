@@ -1,5 +1,14 @@
 """Editable Thai captions for every Robot navigation phase."""
 
+REQUEST_FAILURE_MESSAGES = {
+    'request_busy': 'กำลังประมวลผลคำสั่งก่อนหน้า กรุณารอสักครู่ครับ',
+    'robot_busy': 'หุ่นยังไม่ว่าง กรุณารอให้จบงานก่อนครับ',
+    'request_uncertain': 'ยังยืนยันผลคำสั่งก่อนหน้าไม่ได้ กรุณารอสักครู่ครับ',
+    'robot_state_unknown': 'ยังยืนยันสถานะหุ่นไม่ได้ กรุณาลองใหม่เมื่อหุ่นพร้อมครับ',
+    'robot_not_ready': 'หุ่นยังไม่พร้อมรับคำสั่งใหม่ครับ',
+    'navigation_unavailable': 'ระบบนำทางยังไม่พร้อมรับคำสั่งครับ',
+}
+
 NAVIGATION_PHRASES = {
     'NOT_READY': 'หุ่นยนต์ยังไม่พร้อมนำทาง',
     'READY': 'พร้อมนำทาง',
