@@ -2,7 +2,7 @@
 
 รับข้อความจาก Backend แล้วใช้ Groq แปลเป็นคำสั่งนำทาง ส่ง ROS 2 Action ให้ Robot และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพของ VLM
 
-คู่มือนี้ใช้ Ubuntu 24.04, ROS 2 Jazzy, Python 3.12 และ Bash เดโมใช้ Backend จริงกับ mock Robot ส่งข้อความผ่านหน้าเว็บ ส่วนเสียง, VLM, VR และ Robot จริงต้องทดสอบแยก
+คู่มือนี้ใช้ Ubuntu 24.04, ROS 2 Jazzy, Python 3.12 และ Bash เปิด Backend จริงกับ mock Robot เพื่อทดสอบข้อความและเสียงจากเว็บ มีคำสั่งเปิด VLM เพิ่ม ส่วน VR และการเดินทางบน Robot จริงต้องทดสอบแยก
 
 ## สถาปัตยกรรม
 
@@ -33,9 +33,9 @@ flowchart LR
 - `subtitle_node.py` รับข้อมูลผ่าน ROS แล้วให้ `subtitle_logic/` เลือกข้อมูลสด สร้างข้อความ กำหนด TTL และกันข้อความซ้ำ ไม่เรียก LLM เพิ่ม
 - `testing/` มี mock Robot และตัวส่งข้อมูลทดลอง ส่วน `test/` เก็บชุดทดสอบอัตโนมัติ
 
-intent รองรับบูธคอม `booth_09` และบูธคณิต `booth_10` ส่วน `start` เป็นปลายทางสำหรับคำสั่งระบบ ไม่อยู่ในรายการปลายทางของ visitor intent
+intent รองรับจุด A/B/C โดยใช้ destination_id `A`, `B`, `C` ส่วน visitor "กลับจุดเริ่มต้น" ตีความเป็น A และคำสั่ง Staff/Auto-return ใช้ system ID `start`
 
-`/guide/intent_result` รายงานผลการตีความจาก `intent_node` สำหรับ ROS subscriber และการตรวจด้วย `ros2 topic echo` เท่านั้น `NAVIGATE` แสดงปลายทางที่ตีความได้ แต่สถานะ Action กับตำแหน่ง Robot ยังคงมาจาก Robot
+`/guide/intent_result` รายงานผลการตีความจาก `intent_node` ให้ Backend แสดงบนเว็บและตรวจด้วย `ros2 topic echo` ได้ `NAVIGATE` แสดงปลายทางที่ตีความได้ แต่สถานะ Action กับตำแหน่ง Robot ยังคงมาจาก Robot
 
 รายละเอียดเพิ่มเติมอยู่ใน [agent_pkg](src/agent_pkg/README.md), [ai_interfaces](src/ai_interfaces/README.md) และ [VLM](src/vlm_pkg/README.md)
 
@@ -60,12 +60,12 @@ sudo apt install -y git build-essential python3-dev python3-venv python3-pip \
 ```bash
 mkdir -p ~/ros2_ws
 cd ~/ros2_ws
-git clone https://github.com/Lilieay/turtlebot-llm.git
-git clone https://github.com/sirkrid10/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-.git
+git clone --branch feature/destination-admission-subtitle https://github.com/Lilieay/turtlebot-llm.git
+git clone --branch feat/robot-integration https://github.com/sirkrid10/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-.git
 cd turtlebot-llm
 ```
 
-Backend ต้องใช้ native `ai_interfaces` ได้แก่ `/guide/user_request`, `/robot/navigation_state` และ `/guide/navigate` รุ่นที่ใช้ทดสอบบนเครื่องนี้คือ commit `e1fa65b` ของ repo Backend
+Backend ต้องใช้ native `ai_interfaces` รุ่นเดียวกับ workspace ได้แก่ `/guide/user_request`, `/guide/intent_result`, `/robot/navigation_state`, `/vr/subtitle` และ Action `/guide/navigate` ให้ใช้ branch `feat/robot-integration` ที่มีการปรับหน้าเว็บและ STT ล่าสุด
 
 ### 3. ติดตั้ง dependencies
 
@@ -119,7 +119,7 @@ python -m colcon --log-base log-colcon build --base-paths src \
 
 ### ตั้งค่าในทุก terminal
 
-เปิด Terminal 1–6 แล้วรันคำสั่งนี้ในแต่ละหน้าต่างก่อนเปิดงาน:
+เลือก profile ให้ตรงกับชุดที่จะรัน คำสั่งครบทุก terminal อยู่ในหัวข้อถัดไป:
 
 ```bash
 source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
@@ -173,78 +173,109 @@ source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
 
 profile `local` คือค่าเริ่มต้นและล้าง Discovery Server กับ XML overrides ก่อนใช้งาน การกลับจาก robot ใช้ `source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local` แล้วเริ่ม node ใหม่
 
-เปิดงานตามลำดับและค้างทุก terminal ไว้ เปิด echo ก่อนส่งข้อความจากเว็บ
+## เปิดระบบครบทุก terminal
+
+ชุดนี้ใช้หน้าเว็บและ Backend จริง เชื่อม intent/subtitle ผ่าน ROS ส่วนการเดินทางใช้ `mock_robot` บนเครื่องเดียวกัน เปิด Terminal 1–4 ค้างไว้ คนละหน้าต่าง ไม่ต้องเปิด `text_input_node`
+
+ก่อนเริ่ม ต้อง build `ai_interfaces`/`agent_pkg` และติดตั้ง dependencies ของ Backend ตาม `booth_web_controller/requirements.txt` ใน venv ที่ launcher ใช้ เช่น `~/booth_web_venv` แล้ว ตั้ง `GROQ_API_KEY` ใน `.env` ของ TurtleBot workspace และ Backend แยกกัน ห้ามใส่ key ใน README หรือ commit `.env`
+
+คำสั่งแต่ละ terminal source setup ให้ครบ และเติม source package ลง `PYTHONPATH` เพื่อใช้โค้ดล่าสุดแทนสำเนาเก่าใน `install-colcon`
 
 ### Terminal 1: mock Robot
 
 ```bash
-ros2 run agent_pkg mock_robot
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+export PYTHONPATH="$PWD/src/agent_pkg:$PWD/src/vlm_pkg${PYTHONPATH:+:$PYTHONPATH}"
+ros2 run agent_pkg mock_robot --ros-args -p trip_duration_sec:=20.0
 ```
 
-### Terminal 2: intent_node
+### Terminal 2: intent
 
 ```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+export PYTHONPATH="$PWD/src/agent_pkg:$PWD/src/vlm_pkg${PYTHONPATH:+:$PYTHONPATH}"
 ros2 run agent_pkg intent_node
 ```
 
-เปิด Terminal แยกเพื่อดูผลการตีความก่อนส่งคำขอ:
+### Terminal 3: subtitle
 
 ```bash
-ros2 topic echo /guide/intent_result ai_interfaces/msg/IntentResult --no-daemon
-```
-
-### Terminal 3: Backend
-
-`USE_MOCK_ROS2=false` ให้ Backend เชื่อม ROS ไปยัง intent จริง ส่วนการเดินทางใช้ mock Robot จาก Terminal 1
-
-```bash
-export USE_MOCK_ROS2=false
-.venv/bin/python -u -m uvicorn app.main:app \
-	--app-dir "$PWD/../Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-/booth_web_controller" \
-	--host 127.0.0.1 --port 8000
-```
-
-รอ `Uvicorn running` แล้วเปิด <http://localhost:8000> ถ้าพอร์ตถูกใช้ ให้เปลี่ยน `--port` และ URL ให้ตรงกัน
-
-### Terminal 4: echo ข้อความจาก Backend
-
-```bash
-ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest \
-	--no-daemon --qos-reliability reliable
-```
-
-### Terminal 5: subtitle_node
-
-```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+export PYTHONPATH="$PWD/src/agent_pkg:$PWD/src/vlm_pkg${PYTHONPATH:+:$PYTHONPATH}"
 ros2 run agent_pkg subtitle_node
 ```
 
-### Terminal 6: echo คำบรรยาย
+### Terminal 4: Backend และหน้าเว็บ
 
 ```bash
-ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle \
-	--no-daemon --qos-reliability reliable
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+export PYTHONPATH="$PWD/src/agent_pkg:$PWD/src/vlm_pkg${PYTHONPATH:+:$PYTHONPATH}"
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-/booth_web_controller
+ROS_PROFILE=local USE_MOCK_ROS2=false HOST=0.0.0.0 PORT=8000 bash ./run_booth.sh
 ```
 
-`--no-daemon` ใช้ environment ของ terminal ปัจจุบัน ส่วน `reliable` ใช้ QoS ตรงกับ publisher ของเดโม
+`USE_MOCK_ROS2=false` ให้ Backend ใช้ ROS bridge จริง ส่วน Robot จำลองรันแยกใน Terminal 1 ถ้าตั้ง `true` จะเป็น standalone Backend mock และไม่ใช้ intent/subtitle ใน terminal อื่น
 
-### ส่งข้อความและตรวจผล
+รอ `Uvicorn running` แล้วเปิด <http://localhost:8000> สำหรับผู้ใช้ หรือ <http://localhost:8000/staff> สำหรับเจ้าหน้าที่ ใช้ PIN ที่ตั้งใน `.env` ของ Backend
 
-กดปุ่มเริ่มสั่งงานบนหน้าเว็บ ใช้ช่องข้อความส่ง `พาไปบูธคอม` รอให้ถึงบูธ แล้วส่ง `พาไปบูธคณิต` ใน session เดิม
+บน iPhone/iPad ให้เปิดผ่าน HTTPS URL ที่เข้าถึง Backend นี้ได้และส่งต่อ WebSocket `/ws/status` ด้วย ไมค์ต้องใช้ secure context; HTTP บน IP ของเครื่องอื่นอาจใช้ไมค์ไม่ได้ `0.0.0.0` เป็น bind address ไม่ใช่ URL สำหรับเปิดบนมือถือ ใช้ HTTPS URL เดิมที่ตั้งไว้กับระบบ
 
-| ดูที่ไหน | ผลที่ต้องเห็น |
-| --- | --- |
-| Terminal 3 | `Published native UserRequest` พร้อมข้อความที่ Backend ส่ง |
-| Terminal 4 | `request_id`, `session_id` และ `text` ที่ออกบน ROS |
-| Terminal 2 | `Received request`, `Intent outcome: Navigate(...)` และ `Action terminal status=4 error_code=0` |
-| Terminal 6 | ซับสถานะกำลังนำทางและถึงบูธบน `/vr/subtitle` |
-| หน้าเว็บ | สถานะกำลังนำทาง ตามด้วยถึงจุดหมาย พร้อมปลายทาง |
+หน้าแรกกด "ขอสิทธิ์ควบคุม" ก่อน แล้วลองพูดหรือพิมพ์ `ไปจุด A`, `ไปจุด B`, `ไปจุด C` ข้อความขึ้นที่ "หุ่นยนต์ได้ยินว่า:" ส่วนใต้ไมค์แสดงสถานะการรับ/ส่งเสียง ผล intent แยกจากสถานะการเดินของ Robot
 
-ROS ใช้ชื่อสถานะ `ARRIVED` ส่วน Backend แสดง `REACHED` คำสั่งที่สองต้องไปบูธคณิตได้โดยไม่เริ่ม session ใหม่หรือสั่งกลับ `HOME` ก่อน
+แตะไมค์หนึ่งครั้งเพื่อเริ่ม แตะอีกครั้งเพื่อหยุดและส่ง หรือกดค้างแล้วปล่อยเพื่อส่ง หากต้องฟังไฟล์เสียงที่ส่งจริง ใช้ `?debug_audio=1` เช่น <http://localhost:8000/?debug_audio=1>
 
-mock Robot พิมพ์ข้อความตอนเริ่ม แต่ไม่ได้พิมพ์ทุกสถานะระหว่างเดินทาง ดูผลจาก intent และ echo แทน ส่วนซับสร้างจากสถานะ mock Robot และแสดงใน terminal ยังไม่มีข้อมูลภาพ VLM หรือการแสดงซับบนหน้าเว็บในเดโมนี้
+visitor "กลับจุดเริ่มต้น" หรือ "กลับ start" ตีความเป็น A ส่วน Staff/Auto-return ส่ง system destination `start` พิกัด A/B/C ให้ทีม Robot map จริง
 
-กด `Ctrl+C` ในแต่ละ terminal เพื่อหยุดเดโม
+### Terminal 5: VLM พร้อมกล้อง (เลือกเปิด)
+
+ต้องติดตั้ง dependencies และ build `vlm_pkg` ก่อน ไม่จำเป็นสำหรับทดสอบเสียง/ข้อความ/intent ดู `src/vlm_pkg/README.md` ใน TurtleBot workspace สำหรับการตั้งค่า API key และกล้อง
+
+```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+export PYTHONPATH="$PWD/src/agent_pkg:$PWD/src/vlm_pkg${PYTHONPATH:+:$PYTHONPATH}"
+ros2 run vlm_pkg vlm_node --ros-args -p use_webcam:=true -p camera_index:=0
+```
+
+หากกล้องอยู่ที่ Robot และส่ง ROS image topic ให้ใช้ `-p use_webcam:=false -p image_topic:=/camera/image_raw` แทนพารามิเตอร์ webcam และเลือก profile `robot` ตามหัวข้อด้านล่าง VLM จะส่ง `/vlm/scene` ให้ subtitle ซึ่ง Backend รับจาก `/vr/subtitle` อีกทอดหนึ่ง
+
+### Terminal 6–8: ดูข้อความ ROS (เลือกเปิด)
+
+เปิดแต่ละคำสั่งใน terminal แยกกัน source profile เดียวกับ node ก่อนทุกครั้ง:
+
+```bash
+# Terminal 6: คำสั่งจากเว็บ
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --no-daemon --qos-reliability reliable
+```
+
+```bash
+# Terminal 7: ผล intent
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+ros2 topic echo /guide/intent_result ai_interfaces/msg/IntentResult --no-daemon --qos-reliability reliable
+```
+
+```bash
+# Terminal 8: subtitle
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle --no-daemon --qos-reliability reliable
+```
+
+### เปลี่ยนไปใช้ Robot จริง
+
+ไม่เปิด Terminal 1 (`mock_robot`) เปลี่ยน `source ... local` เป็น `source ... robot` ใน terminal ของ intent, subtitle, VLM และ ROS echo และเปลี่ยน Backend เป็น:
+
+```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
+export PYTHONPATH="$PWD/src/agent_pkg:$PWD/src/vlm_pkg${PYTHONPATH:+:$PYTHONPATH}"
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-/booth_web_controller
+ROS_PROFILE=robot USE_MOCK_ROS2=false HOST=0.0.0.0 PORT=8000 bash ./run_booth.sh
+```
+
+ทุก process ต้องใช้ profile เดียวกัน `local` ใช้ domain 83/LOCALHOST ส่วน `robot` ใช้ domain 30/SUBNET และ Discovery Server จาก setup เดิม หาก hostname หาไม่เจอ ตั้ง `TURTLEBOT_ROBOT_IP` เป็น IP ปัจจุบันก่อน source ในทุก terminal ที่เกี่ยวข้อง ไม่ใช้ IP เก่าจากตัวอย่างโดยไม่ตรวจ
+
+ให้ทีม Robot เปิด bridge/navigation และ map จุด A/B/C ก่อนทดสอบการเดินจริง ไม่รัน mock Action server ซ้อนกับ Robot จริง ส่วน Unity/VR เปิดจากโปรเจกต์ของทีม VR แยกต่างหาก
+
+หยุดระบบด้วย `Ctrl+C` ในแต่ละ terminal เมื่อเปลี่ยน profile หรือ environment ให้เริ่ม process ใหม่
 
 ## ทดสอบอัตโนมัติ
 
@@ -306,7 +337,7 @@ timeout 12s ros2 action info /guide/navigate
 ```bash
 read -r goal_sec goal_nanosec < <(python -c 'import time; n=time.time_ns()+30_000_000_000; print(*divmod(n, 1_000_000_000))')
 ros2 action send_goal /guide/navigate ai_interfaces/action/GuideToDestination \
-  "{request_id: integration-$(date +%s), destination_id: booth_09, valid_until: {sec: $goal_sec, nanosec: $goal_nanosec}}" --feedback
+  "{request_id: integration-$(date +%s), destination_id: A, valid_until: {sec: $goal_sec, nanosec: $goal_nanosec}}" --feedback
 ```
 
 Backend ปัจจุบันเติม `valid_until` ให้ Action ที่ส่งตรง เช่นกลับ `start` แล้ว โดยใช้ ROS clock ณ เวลาส่ง บวก `DIRECT_ACTION_VALIDITY_SEC` ซึ่งมีค่าเริ่มต้น 30 วินาที ตรวจว่า Backend ที่นำไปรันมีการตั้งค่านี้และใช้ `ai_interfaces` รุ่นเดียวกับ Robot หากเปลี่ยน interface ให้ rebuild workspace ที่เกี่ยวข้อง แล้วหยุดและเริ่ม process ที่โหลด interface เก่าขึ้นใหม่
