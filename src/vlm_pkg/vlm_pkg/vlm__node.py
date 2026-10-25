@@ -101,9 +101,13 @@ class VlmNode(Node):
                     {'type': 'text', 'text': (
                         'Describe the visible scene ahead of a mobile robot in '
                         'one or two short Thai sentences for a visitor subtitle. '
-                        'Mention visible people and obstacles. Describe only '
-                        'what is visible; do not claim the path is safe or give '
-                        'movement commands. Return only the description.')},
+                        'Mention visible people and obstacles. Use uncertain '
+                        'wording when an object is unclear, such as '
+                        '"พบวัตถุคล้ายกล่องด้านหน้า". Describe only what is '
+                        'visible; do not claim the robot stopped, changed route, '
+                        'arrived, or acted because of an object. Do not claim '
+                        'the path is safe or give movement commands. Return only '
+                        'the description.')},
                     {'type': 'image_url', 'image_url': {
                         'url': f'data:image/jpeg;base64,{data}'}},
                 ]}],
