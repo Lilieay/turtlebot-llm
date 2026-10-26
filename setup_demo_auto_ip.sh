@@ -161,13 +161,12 @@ PY
         echo "[OK] Fast DDS XML: $FASTRTPS_DEFAULT_PROFILES_FILE"
     fi
 
-    # CLI daemon is disabled by default: use --no-daemon for topic checks.
-    # Python rclpy ActionClient does not require ROS CLI daemon.
-    # Explicit opt-in: TURTLEBOT_START_ROS_DAEMON=1
-    if [[ "${TURTLEBOT_START_ROS_DAEMON:-0}" == 1 ]]; then
-        timeout 6s ros2 daemon stop >/dev/null 2>&1 || true
-        if ! timeout 12s ros2 daemon start >/dev/null 2>&1; then
-            echo '[WARN] ROS CLI daemon did not start; use --no-daemon for topic checks.' >&2
+    # Reuse a daemon with the same effective ROS/DDS configuration, or
+    # safely reconfigure the CLI daemon for this profile.
+    if [[ "${TURTLEBOT_START_ROS_DAEMON:-1}" != 0 ]]; then
+        if ! timeout 30s python3 "$demo_root/ros_daemon_lifecycle.py"; then
+            echo '[ERROR] ROS CLI daemon setup failed. See the message above; use TURTLEBOT_START_ROS_DAEMON=0 to skip it.' >&2
+            return 1
         fi
     fi
     return 0

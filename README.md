@@ -142,20 +142,21 @@ source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
 
 `TURTLEBOT_ROBOT_IP` มีลำดับก่อนการหา hostname หากต้องการกลับไปหา IP อัตโนมัติ ให้ `unset TURTLEBOT_ROBOT_IP` แล้ว source ใหม่ หากต้องใช้ XML อื่น ให้ตั้ง `TURTLEBOT_FASTDDS_PROFILE` เป็น absolute path สคริปต์ตรวจว่า XML มี `SUPER_CLIENT`, RemoteServer เดียว, port `11811` และ GUID prefix `44.53.00.5f.45.50.52.4f.53.49.4d.41` ให้ยืนยันค่ากับทีม Robot เมื่อเปลี่ยน Discovery Server
 
-เมื่อเปลี่ยน profile หรือ IP ให้เริ่ม node ใหม่ด้วย environment ชุดเดียวกัน การ source ใน terminal หนึ่งไม่เปลี่ยนค่าของ process ที่เปิดอยู่แล้ว สคริปต์ใหม่ไม่เริ่ม ROS CLI daemon โดยค่าเริ่มต้น ให้ตรวจ topic โดยข้าม daemon:
+เมื่อเปลี่ยน profile หรือ IP ให้เริ่ม node ใหม่ด้วย environment ชุดเดียวกัน การ source ใน terminal หนึ่งไม่เปลี่ยนค่าของ process ที่เปิดอยู่แล้ว สคริปต์จะเริ่ม ROS CLI daemon หากยังไม่มี และ reuse daemon เมื่อ ROS/DDS environment และเนื้อหา XML ตรงกัน หาก config เปลี่ยน สคริปต์จะสั่งปิดเฉพาะ ROS CLI daemon อย่างสุภาพแล้วเริ่มใหม่ คำสั่ง list ปกติจึงใช้ daemon ได้ทันที:
+
+```bash
+ros2 topic list -t
+```
+
+ใช้ `--no-daemon` เมื่อต้องการตรวจแยกการทำงานของ daemon:
 
 ```bash
 timeout 12s ros2 topic list --no-daemon --spin-time 5 -t
 ```
 
-หากต้องใช้คำสั่งที่อาศัย daemon เช่น `ros2 action info` ให้เปิด daemon ด้วย config ปัจจุบัน:
+หากไม่ต้องการให้สคริปต์จัดการ ROS CLI daemon ให้ตั้ง `TURTLEBOT_START_ROS_DAEMON=0` ก่อน source หากมี service อื่นใช้พอร์ต daemon หรือ daemon ตอบสนองไม่ได้ สคริปต์จะแจ้งข้อผิดพลาดและไม่ฆ่า process ที่ไม่รู้จัก
 
-```bash
-export TURTLEBOT_START_ROS_DAEMON=1
-source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
-```
-
-สคริปต์จะพยายามหยุด daemon เดิมภายใน 6 วินาทีและเริ่มใหม่ภายใน 12 วินาที หากแสดง `[WARN]` ให้ใช้คำสั่งตรวจ topic แบบ `--no-daemon` ต่อ
+การทดสอบที่ source สคริปต์เพียงเพื่อโหลด ROS environment ควรตั้ง `TURTLEBOT_START_ROS_DAEMON=0` ก่อน source แล้วจัดการ daemon ใน domain ทดสอบแยกต่างหาก เพื่อไม่ให้เริ่ม daemon ของ profile `local` บน domain `83` โดยไม่ตั้งใจ
 
 ใช้ `source` เพื่อให้ค่าตั้งค่าอยู่ใน shell ปัจจุบัน สคริปต์จะเข้า workspace โหลด ROS และเปิด `.venv` ให้ การตั้งค่าใน terminal หนึ่งไม่ส่งต่อไปยังหน้าต่างอื่น
 
