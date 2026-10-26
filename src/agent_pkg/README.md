@@ -111,19 +111,13 @@ Backend ดูแล session ส่วน `session_id` ฝั่งนี้เ�
 
 ## Dispatch policy หลัง ARRIVED
 
-ค่าเริ่มต้นให้ส่ง Goal ไปบูธถัดไปได้เมื่อ Action เดิมจบและมีสถานะ `ARRIVED` ที่ยังสด แม้ `ready_for_goal` เป็น `false` ไม่ต้องรอ heartbeat ใหม่หลังจบ Action ส่วน `READY` และ `HOME` ยังต้องมี `ready_for_goal: true` และสถานะใหม่หลังปล่อยงานเดิม
+ยึด Robot Bridge A/B/C: ส่ง Goal ถัดไปได้เมื่อ Action เดิมจบ มีสถานะ `READY` หรือ `ARRIVED` ที่ยังสด และ `ready_for_goal: true` หลังปล่อย Action ต้องรอ source timestamp ใหม่กว่าเวลาปล่อยงานเดิม สถานะ ARRIVED ไม่ยกเว้นกฎนี้
 
-`IntentController` รับ policy ผ่าน constructor ส่วน mock Robot ใช้ `DEFAULT_DISPATCH_POLICY` เดียวกัน หากต้องการรอ HOME ให้แก้ค่าใน `intent_logic/policy.py` แล้ว rebuild และเริ่มโปรเซสใหม่:
-
-```python
-DEFAULT_DISPATCH_POLICY = DispatchPolicy(allow_next_goal_after_arrival=False)
-```
-
-การเปลี่ยนนี้กำหนดเวลาที่ส่งงานใหม่ ไม่ได้สั่งกลับ HOME อัตโนมัติ Robot จริงยังเป็นผู้ตัดสินว่าจะรับ Goal หรือไม่ ส่วน Backend ดูแล session และคำสั่งกลับ `start`
+Robot เป็นผู้ตัดสินใจรับ goal ฝั่ง Backend ส่งกลับจุดเริ่มต้นด้วย `A` ไม่ส่ง system ID `start` และไม่ต้องรอ HOME ระหว่างแต่ละจุด
 
 ## Guide intent pipeline
 
-This intent pipeline accepts visitor text, interprets one supported destination, checks current Robot readiness, and sends a `GuideToDestination` Action. The visitor allowlist contains Computer Science booth 09 and Mathematics and Statistics booth 10. `start` is a system destination and cannot be selected by the interpreter.
+This intent pipeline accepts visitor text, interprets one supported destination, checks current Robot readiness, and sends a `GuideToDestination` Action. The visitor allowlist contains A, B, and C. Visitor return-to-start aliases resolve to A. Staff and auto-return Actions also target A.
 
 The default endpoints match the shared interface contract. Input uses `/guide/user_request`, navigation uses `/guide/navigate`, and Robot state uses `/robot/navigation_state`. Their defaults live in `catalog/settings.py`; standard ROS topic and Action remapping remains available.
 
@@ -181,19 +175,18 @@ ros2 run agent_pkg text_input_node
 ros2 run agent_pkg mock_robot
 ```
 
-เมื่อ Robot พร้อม ข้อความที่ตีความเป็น `Navigate` จะส่ง Action ได้ Mock ส่ง NavigationState ทุก 0.1 วินาที รวมถึงขณะเดินทาง เมื่อถึงบูธจะอยู่ที่ `ARRIVED` และ `ready_for_goal: false`
+Mock เริ่ม `READY` และส่ง NavigationState ทุก 0.1 วินาที รับเฉพาะ A/B/C จากนั้นส่ง `NAVIGATING` แล้ว `ARRIVED` พร้อม `ready_for_goal: true` หลัง Action จบ intent ต้องรอ heartbeat ที่ source stamp ใหม่กว่าเวลาปล่อยงานเดิมก่อนส่งงานถัดไป
 
-หลังถึงบูธและ Action จบ ส่งคำขอไปบูธถัดไปได้ทันทีตาม dispatch policy ปัจจุบัน ดูเดโมร่วมกับ Backend ใน [README หลัก](../../README.md#รันเดโมกับ-backend) หากต้องการทดลองกลับจุดรอโดยตรง ให้ส่ง Action `start`:
+ทดสอบกลับจุดเริ่มต้นด้วย goal `A` และ `valid_until` ที่ยังไม่หมดอายุ:
 
 ```bash
-DEV_HOME_REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
-ros2 action send_goal /guide/navigate \
-	ai_interfaces/action/GuideToDestination \
-	"{request_id: '${DEV_HOME_REQUEST_ID}', destination_id: 'start'}" \
-	--feedback
+DEV_RETURN_REQUEST_ID=$(python -c 'import uuid; print(uuid.uuid4())')
+read -r goal_sec goal_nanosec < <(python -c 'import time; n=time.time_ns()+30_000_000_000; print(*divmod(n, 1_000_000_000))')
+ros2 action send_goal /guide/navigate ai_interfaces/action/GuideToDestination \
+	"{request_id: '${DEV_RETURN_REQUEST_ID}', destination_id: 'A', valid_until: {sec: $goal_sec, nanosec: $goal_nanosec}}" --feedback
 ```
 
-Mock ส่ง `RETURNING_HOME` ระหว่างกลับ และส่ง `HOME` พร้อมรับคำสั่งเมื่อถึงจุดรอ การ cancel ใช้กลไกของ ROS Action ตามปกติ
+การกลับ A จบด้วย `ARRIVED` เช่นเดียวกับ B/C ไม่มีการส่ง `RETURNING_HOME` หรือ `HOME` ใน mock ใหม่นี้ การ cancel ใช้ ROS Action และคืน error_code 1 ส่วนการปิด mock ระหว่างงานคืน error_code 99
 
 ## ตรวจว่าข้อความถึงหรือยัง
 
@@ -218,9 +211,9 @@ ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest \
 
 Text and model output are validated by the interpreter. A Navigate decision requires a nonblank request ID before Action dispatch. IDs remain opaque; no custom length or internal-space restriction is imposed. Backend owns session timing; UserRequest carries only request ID, session ID, and text. Action Goals carry only request ID and destination ID.
 
-The node handles one request at a time. It interprets text without requiring Robot state or an Action server, then logs the decision. Only Navigate results go through command ID, duplicate, Robot readiness, and Action-server checks before dispatch. A long model wait does not expire the request. Dispatch requires a fresh, nonfuture source `NavigationState.stamp` and zero error code. `READY` and `HOME` also require `ready_for_goal: true`. The default `DispatchPolicy` allows `ARRIVED` even with `ready_for_goal: false`, once the previous Action has finished. Replayed messages cannot become fresh just by being received again. Out-of-order source stamps are ignored. Robot and LLM clocks must share a synchronized time base for source freshness and captions.
+The node handles one request at a time. It interprets text without requiring Robot state or an Action server, then logs the decision. Only Navigate results go through command ID, duplicate, Robot readiness, and Action-server checks before dispatch. A long model wait does not expire the request. Dispatch requires a fresh, nonfuture source `NavigationState.stamp` and zero error code. `READY`, legacy `HOME`, and `ARRIVED` require `ready_for_goal: true`, once the previous Action has finished. Replayed messages cannot become fresh just by being received again. Out-of-order source stamps are ignored. Robot and LLM clocks must share a synchronized time base for source freshness and captions.
 
-Three parameters accept finite positive seconds. `state_freshness_sec` defaults to 2, `action_response_timeout_sec` to 5, and `action_result_timeout_sec` to 60. The Action watchdogs measure local waiting time. A watchdog or uncertain send/result keeps the node blocked and never resends. A later known rejection or terminal result can release the local ticket. `READY` and `HOME` require a newer Robot readiness stamp after release. With the default arrival policy, an existing fresh `ARRIVED` snapshot can permit the next goal immediately. A readiness heartbeat alone cannot resolve uncertain Action acceptance. There is no automatic recovery handshake.
+Three parameters accept finite positive seconds. `state_freshness_sec` defaults to 2, `action_response_timeout_sec` to 5, and `action_result_timeout_sec` to 60. The Action watchdogs measure local waiting time. A watchdog or uncertain send/result keeps the node blocked and never resends. A later known rejection or terminal result can release the local ticket. All dispatchable phases, including `ARRIVED`, require a newer Robot source readiness stamp after release. A readiness heartbeat alone cannot resolve uncertain Action acceptance. There is no automatic recovery handshake.
 
 The bounded local cache records the last 256 command IDs at the moment a send is attempted. Clarification, unsupported input, failed interpretation, blocked navigation, and busy requests do not consume an ID. A send with unknown acceptance remains remembered. Duplicate input may be interpreted again, but an already-attempted ID cannot send another Action while retained. The cache does not persist through restart, and eviction permits older IDs to be accepted again. Robot must provide its own durable deduplication policy before production use. Restarting a node is not proof that an uncertain goal has stopped.
 
@@ -228,7 +221,7 @@ One model worker owns at most one call and keeps its slot until that call actual
 
 ## ทดลอง subtitle_node
 
-`subtitle_node` รับ `/robot/navigation_state` และ `/vlm/scene` แล้วส่ง `ai_interfaces/msg/Subtitle` ที่ `/vr/subtitle` รุ่นนี้ใช้ประโยคตามสถานะร่วมกับคำบรรยายที่ VLM ส่งมา จึงไม่ต้องเรียก Groq เพิ่ม ตัว node ทำงานแยกจาก `intent_node`
+`subtitle_node` รับ `/robot/navigation_state` และ `/vlm/scene` แล้วส่ง `ai_interfaces/msg/Subtitle` ที่ `/vr/subtitle` โดยเลือกแสดงครั้งละหนึ่งประโยคตามลำดับ fault, notice, navigation และ scene ที่ยังสด คำบรรยาย scene ใช้ข้อความจาก VLM ตรง ๆ และรอ navigation หรือ notice ที่กำลังแสดงให้ครบช่วงอ่าน ตัว node ทำงานแยกจาก `intent_node`
 
 การทดลองเดี่ยวด้านล่างใช้ `subtitle_input_node` ส่งสถานะจำลอง จึงไม่เปิดร่วมกับ mock Robot หรือ Robot จริงที่ส่ง NavigationState อยู่ หากเพิ่ม subtitle ในเดโม Backend ให้ใช้สถานะจาก mock Robot ตาม [README หลัก](../../README.md#รันเดโมกับ-backend)
 
@@ -269,9 +262,9 @@ ros2 run agent_pkg subtitle_input_node
 /old ภาพเก่าที่ไม่ควรนำมาแสดง
 ```
 
-จะเห็นข้อความเช่น `กำลังนำทางไปบูธวิทยาการคอมพิวเตอร์` และข้อความที่รวมคำบรรยายภาพ `/old` ส่งเวลาถ่ายภาพเก่าเพื่อทดลองการข้ามข้อมูลหมดอายุ ใช้ `/help` ดูคำสั่งและ `/quit` เพื่อออก ตัวส่งจำลองส่งข้อมูลแต่ละครั้งเพียงครั้งเดียว เมื่อหยุดส่งและข้อมูลหมดอายุ node จะส่งข้อความว่างกับ TTL ศูนย์เพื่อล้างซับ
+จะเห็นข้อความเช่น `กำลังพาไปบูธวิทยาการคอมพิวเตอร์ครับ` ตามด้วยคำบรรยายภาพเมื่อข้อความ Robot จบ `/old` ส่งเวลาถ่ายภาพเก่าเพื่อทดลองการข้ามข้อมูลหมดอายุ ใช้ `/help` ดูคำสั่งและ `/quit` เพื่อออก ตัวส่งจำลองส่งข้อมูลแต่ละครั้งเพียงครั้งเดียว เมื่อหยุดส่งและข้อมูลหมดอายุ node จะส่งข้อความว่างกับ TTL ศูนย์เพื่อล้างซับ
 
-แก้ประโยคได้ใน `catalog/subtitles.py` ชื่อบูธใช้ `catalog/destinations.py` เดิม ส่วน `SubtitleComposer` ใน `subtitle_logic/composer.py` เป็นผู้เก็บข้อมูลล่าสุด ตรวจอายุ จำข้อความเดิม และสร้างผล `Caption` ตัว node ดูแลการแปลง message กับการ publish เท่านั้น
+แก้ประโยคได้ใน `catalog/subtitles.py` ชื่อบูธใช้ `catalog/destinations.py` เดิม ส่วน `SubtitleComposer` ใน `subtitle_logic/composer.py` เก็บสถานะล่าสุดและประวัติเหตุการณ์แยกกัน ตรวจอายุ เลือกข้อความเดียว และป้องกันการพูดซ้ำ ตัว node ดูแลการแปลง message กับการ publish เท่านั้น
 
 ถ้าจะเริ่มอ่านโค้ด subtitle ให้ไล่ตามหน้าที่นี้
 
@@ -279,7 +272,7 @@ ros2 run agent_pkg subtitle_input_node
 | --- | --- |
 | `subtitle_logic/models.py` | `NavigationSnapshot`, `SceneSnapshot`, `Caption` เก็บข้อมูลอะไรบ้าง |
 | `subtitle_logic/formatting.py` | `format_navigation()` เลือกประโยคและชื่อปลายทางอย่างไร |
-| `subtitle_logic/composer.py` | `_compose()` เลือกข้อมูลสดและคำนวณ TTL ส่วน `tick()` คืนเฉพาะข้อความที่เปลี่ยน |
+| `subtitle_logic/composer.py` | เก็บ event และ caption ที่กำลังอ่าน เลือกแหล่งสดและคำนวณ TTL ส่วน `tick()` คืนข้อความหรือ clear เมื่อจำเป็น |
 | `subtitle_node.py` | `_create_composer()` ตั้งค่าระยะเวลา ส่วน constructor เชื่อม publisher, subscriptions และ timer |
 
 ใช้คลาสกับส่วนที่ต้องเก็บสถานะ ได้แก่ composer และ ROS node ส่วนการจัดข้อความเป็นฟังก์ชันที่รับข้อมูลแล้วคืนข้อความ ชนิดข้อมูลแยกเป็น dataclass เพื่อให้อ่าน field ได้ตรง ๆ ตัวส่งทดลองยังอยู่ใน `testing/subtitle_input_node.py`
@@ -292,7 +285,7 @@ ros2 run agent_pkg subtitle_input_node
 
 TTL จริงจะสั้นลงตามอายุคงเหลือของแหล่งข้อมูลที่ใช้ และเป็นคนละเรื่องกับเวลา session ของ Backend เมื่อข้อมูลแหล่งหนึ่งเก่า จะใช้เฉพาะอีกแหล่งที่ยังสดได้ `generated_at` ของ VLM ไม่ได้ต่ออายุภาพเก่า ต้องปรับอายุภาพให้เหมาะกับความเร็ว VLM จริงตอนเชื่อมระบบ
 
-ข้อความเดิมจะไม่ส่งซ้ำ แม้มี heartbeat หรือรหัสอ้างอิงใหม่ ดังนั้น VR อาจล้างข้อความตาม TTL ขณะที่ Robot ยังส่งสถานะเดิมอยู่ ตามข้อตกลงปัจจุบันข้อความเดิมจะไม่ถูกต่ออายุอัตโนมัติ ฝั่ง VR ต้องล้างเมื่อถึง `stamp + ttl` และทิ้งข้อความเก่าหรือหมดอายุด้วยตนเอง การ echo topic ตรวจการรับส่งได้ ส่วนการแสดงบน VR จริงยังต้องทดสอบร่วมกับเพื่อน
+heartbeat ใช้ต่ออายุความสดของสถานะเท่านั้น ไม่ทำให้เหตุการณ์เดิมหรือ deadline ของ caption ยาวขึ้น เหตุการณ์ navigation, notice และ scene แสดงเป็นประโยคแยกกัน และ Backend ล้างเมื่อถึง `stamp + ttl` โดยไม่ต้องเปลี่ยน message contract
 
 ## Offline verification and evaluation
 
@@ -311,7 +304,7 @@ PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider \
 	-m 'not linter' src/agent_pkg/test
 ```
 
-The integration test runs real ROS publishers, generated messages, and Actions in one process with an injected offline model. It checks interpretation without Robot or Action server, dispatch gates, advancing heartbeats during navigation, consecutive booth goals after ARRIVED, explicit return-home, and standard cancel. Controller tests also cover the HOME-only policy. It does not verify a cross-PC link, a real model's accuracy, Nav2, or physical movement. The package's original ament lint tests remain available separately.
+The integration test runs real ROS publishers, generated messages, and Actions in one process with an injected offline model. It checks interpretation without Robot or Action server, dispatch gates, advancing heartbeats during navigation, consecutive booth goals after ARRIVED, return to A using the same navigation phases, rejection of legacy start goals, and cancellation with a nonzero error code. Controller tests also cover disabling dispatch after arrival. It does not verify a cross-PC link, a real model's accuracy, Nav2, or physical movement. The package's original ament lint tests remain available separately.
 
 Development and held-out utterance splits are packaged independently. Use the development split when changing the prompt and reserve held-out utterances for a subsequent check. The evaluator makes real provider calls only when explicitly run.
 

@@ -66,7 +66,7 @@ Robot ส่งสถานะจริง พร้อม `request_id` เด�
 ```yaml
 stamp: {sec: 1792034402, nanosec: 0}
 request_id: req-001
-destination_id: booth_09
+destination_id: A
 phase: NAVIGATING
 ready_for_goal: false
 distance_remaining_m: 2.4
@@ -74,7 +74,7 @@ error_code: 0
 error_msg: ""
 ```
 
-`phase` ใช้ `NOT_READY`, `READY`, `NAVIGATING`, `ARRIVED`, `RETURNING_HOME`, `HOME`, `CANCELED`, `FAILED`, `UNKNOWN` ตามสถานะจริง `ARRIVED` ยังไม่จบ session เมื่อกลับจุดรอแล้วต้องยืนยัน `HOME` กับ `ready_for_goal: true` ก่อนเปิดผู้ใช้ใหม่
+`phase` ใช้ `NOT_READY`, `READY`, `NAVIGATING`, `ARRIVED`, `RETURNING_HOME`, `HOME`, `CANCELED`, `FAILED`, `UNKNOWN` ตามสถานะจริง Robot Bridge A/B/C ใช้ `READY`, `NAVIGATING`, `ARRIVED` เป็นลำดับหลัก งานถัดไปต้องรอ `ready_for_goal: true` และสถานะใหม่หลัง Action เดิมจบ การกลับ A จบด้วย ARRIVED เช่นกัน ส่วน HOME และ RETURNING_HOME คงไว้สำหรับผู้ส่งเดิม
 
 ### SceneObservation.msg
 
@@ -113,12 +113,13 @@ ttl: {sec: 0, nanosec: 0}
 
 ### GuideToDestination.action
 
-Robot เก็บพิกัดและแปลง `destination_id` ไปเรียก Nav2 ใช้ `booth_09` = วิทยาการคอมพิวเตอร์, `booth_10` = คณิตศาสตร์และสถิติ, `start` = จุดรอที่ระบบสั่งกลับหลังจบ session ตัวอย่างเรียง Goal, Result, Feedback ตามไฟล์ โดย Result กับ Feedback เป็นข้อมูลคนละช่วงของงาน
+Robot เก็บพิกัดและแปลง `destination_id` ไปเรียก Nav2 ใช้ `A`, `B`, `C` เท่านั้น การกลับจุดเริ่มต้นส่ง `A` เช่นเดียวกับการนำทางทั่วไป ตัวอย่างเรียง Goal, Result, Feedback ตามไฟล์ โดย Result กับ Feedback เป็นข้อมูลคนละช่วงของงาน
 
 ```yaml
 # Goal: intent_node ส่งให้ Robot
 request_id: req-001
-destination_id: booth_09
+destination_id: A
+valid_until: {sec: 1792034430, nanosec: 0}
 ---
 # Result: Robot ส่งเมื่องานจบ
 error_code: 0
@@ -128,13 +129,13 @@ error_msg: ""
 distance_remaining_m: 2.4
 ```
 
-Goal มีเพียง `request_id` กับ `destination_id` Robot ตรวจปลายทางและความพร้อมตามหน้าที่ของตน ค่า `error_code: 0` หมายถึงไม่มีข้อผิดพลาด ต้องอ่าน terminal status ของ Action ร่วมด้วย การยกเลิกใช้กลไก cancel ของ Action โดยไม่ต้องสร้าง `Cancel.msg` เพิ่ม รหัส error อื่นให้ทีม Robot ระบุร่วมกัน
+Goal มี `request_id`, `destination_id` และ `valid_until` Robot ตรวจปลายทางและความพร้อมตามหน้าที่ของตน ค่า `error_code: 0` หมายถึงไม่มีข้อผิดพลาด ต้องอ่าน terminal status ของ Action ร่วมด้วย การยกเลิกใช้กลไก cancel ของ Action โดยไม่ต้องสร้าง `Cancel.msg` เพิ่ม รหัส error อื่นให้ทีม Robot ระบุร่วมกัน
 
 ## สิ่งที่ยังต้องตกลงเพิ่ม
 
-Backend ดูแลการรับคำขอและเวลา session ฝั่ง LLM ไม่ตรวจสิทธิ์จาก `session_id` และไม่ตัดคำขอที่รับแล้วด้วยเส้นตายระหว่างรอโมเดล ช่องทางสำหรับเหตุการณ์จบ session และลำดับ cancel งานเดิม → ยืนยันผล → กลับ `start` ยังต้องตกลงกับทีม การกดออกหลังรับคำขอไม่อยู่ในขอบเขตรอบนี้
+Backend ดูแลการรับคำขอและเวลา session ฝั่ง LLM ไม่ตรวจสิทธิ์จาก `session_id` และไม่ตัดคำขอที่รับแล้วด้วยเส้นตายระหว่างรอโมเดล ช่องทางสำหรับเหตุการณ์จบ session และลำดับ cancel งานเดิม → ยืนยันผล → กลับ `A` ยังต้องตกลงกับทีม การกดออกหลังรับคำขอไม่อยู่ในขอบเขตรอบนี้
 
-รุ่นนี้ลบ `valid_until` จาก UserRequest และ Action Goal ต้องอัปเดตผู้ส่ง/ผู้รับและ rebuild บนทุกเครื่องที่ใช้สองชนิดนี้
+UserRequest ไม่มี `valid_until` ส่วน Action Goal ยังคงมี `valid_until` สำหรับ Robot ตรวจเวลารับงาน ต้อง rebuild บนทุกเครื่องเมื่อเปลี่ยน interface
 
 ## Build และตรวจชนิดข้อมูล
 

@@ -62,7 +62,7 @@ def action_goal(request_id, destination):
     return goal
 
 
-def test_official_text_request_action_heartbeat_home_and_cancel():
+def test_official_text_request_action_heartbeat_return_to_a_and_cancel():
     context = Context()
     rclpy.init(context=context)
     executor = SingleThreadedExecutor(context=context)
@@ -112,9 +112,10 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert all(not state.ready_for_goal for state in navigating)
         assert len({(s.stamp.sec, s.stamp.nanosec) for s in navigating}) >= 2
         assert states[-1].phase == 'ARRIVED'
-        assert not states[-1].ready_for_goal
+        assert states[-1].ready_for_goal
         assert states[-1].destination_id == 'A'
         assert states[-1].request_id == requests[0].request_id
+        spin_until(executor, intent.controller._robot_ready)
         assert sender.publish_text('พาไปบูธคณิต') is True
         spin_until(executor, lambda: (
             len(requests) == 2
@@ -138,6 +139,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
             (requests[0].request_id, 'A'),
             ('', 'A'),
             ('unknown', 'unknown'),
+            ('legacy-home', 'start'),
         ):
             rejected = client.send_goal_async(action_goal(
                 request_id, destination,
@@ -147,7 +149,7 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
 
         feedback = []
         home = client.send_goal_async(
-            action_goal('explicit-home', 'start'),
+            action_goal('explicit-return-a', 'A'),
             feedback_callback=lambda msg: feedback.append(msg.feedback.distance_remaining_m),
         )
         spin_until(executor, home.done)
@@ -160,7 +162,10 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert home_result.result().status == GoalStatus.STATUS_SUCCEEDED
         assert home_result.result().result.error_code == 0
         assert len(feedback) >= 2
-        spin_until(executor, lambda: states[-1].phase == 'HOME' and states[-1].ready_for_goal)
+        spin_until(executor, lambda: (
+            states[-1].phase == 'ARRIVED' and states[-1].destination_id == 'A'
+            and states[-1].ready_for_goal
+        ))
 
         trip = client.send_goal_async(action_goal('busy-retry', 'B'))
         spin_until(executor, trip.done)
@@ -171,9 +176,10 @@ def test_official_text_request_action_heartbeat_home_and_cancel():
         assert len(cancel.result().goals_canceling) == 1
         spin_until(executor, trip_result.done)
         assert trip_result.result().status == GoalStatus.STATUS_CANCELED
-        assert trip_result.result().result.error_code == 0
+        assert trip_result.result().result.error_code == 1
         spin_until(executor, lambda: states[-1].phase == 'CANCELED')
-        assert not states[-1].ready_for_goal
+        assert states[-1].ready_for_goal
+        assert states[-1].error_code == 1
     finally:
         observer.destroy_subscription(request_subscription)
         observer.destroy_subscription(result_subscription)

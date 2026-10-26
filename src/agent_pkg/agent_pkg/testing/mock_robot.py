@@ -12,6 +12,7 @@ from ai_interfaces.msg import NavigationState
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.task import Future
 
 
@@ -19,7 +20,7 @@ class MockRobot(Node):
     """Keep publishing source-stamped heartbeats while goals execute."""
 
     def __init__(self, **node_kwargs):
-        """Start at HOME and expose the official endpoints with ROS remapping."""
+        """Start at READY and expose the official endpoints with ROS remapping."""
         super().__init__('mock_robot', **node_kwargs)
         self._trip_duration = self.declare_parameter('trip_duration_sec', 1.5).value
         if (
@@ -33,13 +34,17 @@ class MockRobot(Node):
         self._goal_handle = None
         self._completion = None
         self._started_at = 0.0
-        self._phase = 'HOME'
+        self._phase = 'READY'
         self._request_id = ''
         self._destination_id = ''
         self._distance = -1.0
         self._closed = False
+        self._error_code = 0
+        self._error_msg = ''
         self._publisher = self.create_publisher(
-            NavigationState, NAVIGATION_STATE_TOPIC, 10,
+            NavigationState, NAVIGATION_STATE_TOPIC,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                       durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         self._server = ActionServer(
             self,
@@ -52,7 +57,7 @@ class MockRobot(Node):
         self._timer = self.create_timer(0.1, self.tick)
         self.get_logger().warning(
             f'Mock Robot on {NAVIGATE_ACTION}. '
-            'Arrival stays ARRIVED until an explicit start goal returns HOME.'
+            'A/B/C only; ARRIVED allows the next goal when ready.'
         )
 
     def accept_goal(self, goal):
@@ -61,14 +66,15 @@ class MockRobot(Node):
             self._reserved_id is not None
             or not valid_identifier(goal.request_id)
             or goal.request_id in self._seen_request_ids
-            or goal.destination_id not in (*DESTINATION_IDS.values(), 'start')
-            or (
-                goal.destination_id != 'start'
-                and not DEFAULT_DISPATCH_POLICY.permits_phase(
-                    self._phase,
-                    self._phase == 'HOME' and self._reserved_id is None,
-                )
+            or goal.destination_id not in DESTINATION_IDS.values()
+            or not DEFAULT_DISPATCH_POLICY.permits_phase(
+                self._phase,
+                self._phase in ('READY', 'ARRIVED') and self._reserved_id is None,
             )
+            or goal.valid_until.sec < 0
+            or not 0 <= goal.valid_until.nanosec < 1_000_000_000
+            or (goal.valid_until.sec * 1_000_000_000 + goal.valid_until.nanosec
+                <= self.get_clock().now().nanoseconds)
         ):
             return GoalResponse.REJECT
         self._reserved_id = goal.request_id
@@ -88,9 +94,9 @@ class MockRobot(Node):
         self._started_at = time.monotonic()
         self._request_id = goal_handle.request.request_id
         self._destination_id = goal_handle.request.destination_id
-        self._phase = (
-            'RETURNING_HOME' if self._destination_id == 'start' else 'NAVIGATING'
-        )
+        self._phase = 'NAVIGATING'
+        self._error_code = 0
+        self._error_msg = ''
         self._distance = 2.0
         self._publish_state()
         return await self._completion
@@ -101,10 +107,13 @@ class MockRobot(Node):
         state.request_id = self._request_id
         state.destination_id = self._destination_id
         state.phase = self._phase
-        state.ready_for_goal = self._phase == 'HOME' and self._reserved_id is None
+        state.ready_for_goal = (
+            self._phase in ('READY', 'ARRIVED', 'CANCELED')
+            and self._reserved_id is None
+        )
         state.distance_remaining_m = self._distance
-        state.error_code = 0
-        state.error_msg = ''
+        state.error_code = self._error_code
+        state.error_msg = self._error_msg
         self._publisher.publish(state)
 
     def _finish(self, *, canceled=False):
@@ -112,19 +121,20 @@ class MockRobot(Node):
         if canceled:
             handle.canceled()
             self._phase = 'CANCELED'
+            self._distance = -1.0
+            self._error_code = 1
+            self._error_msg = 'Goal canceled'
         else:
             handle.succeed()
-            self._phase = 'HOME' if self._destination_id == 'start' else 'ARRIVED'
+            self._phase = 'ARRIVED'
+            self._error_code = 0
+            self._error_msg = ''
             self._distance = 0.0
         self._reserved_id = None
         self._goal_handle = None
-        if self._phase == 'HOME':
-            self._request_id = ''
-            self._destination_id = ''
-            self._distance = -1.0
         result = GuideToDestination.Result()
-        result.error_code = 0
-        result.error_msg = ''
+        result.error_code = self._error_code
+        result.error_msg = self._error_msg
         self._publish_state()
         self._completion.set_result(result)
         self._completion = None
@@ -153,8 +163,8 @@ class MockRobot(Node):
         if self._goal_handle is not None:
             self._goal_handle.abort()
             result = GuideToDestination.Result()
-            result.error_code = 0
-            result.error_msg = ''
+            result.error_code = 99
+            result.error_msg = 'Mock shut down before navigation completed'
             self._completion.set_result(result)
             self._goal_handle = None
         self._server.destroy()

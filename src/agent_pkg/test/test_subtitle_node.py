@@ -1,5 +1,6 @@
 """Exercise generated ROS messages through the real subtitle bridge."""
 
+from copy import deepcopy
 import time
 
 import pytest
@@ -47,9 +48,9 @@ def ros_subtitles():
     rclpy.init(context=context)
     executor = SingleThreadedExecutor(context=context)
     bridge = SubtitleNode(context=context, parameter_overrides=[
-        Parameter('subtitle_navigation_freshness_sec', value=0.8),
-        Parameter('subtitle_scene_freshness_sec', value=1.8),
-        Parameter('subtitle_max_ttl_sec', value=0.15),
+        Parameter('subtitle_navigation_freshness_sec', value=0.3),
+        Parameter('subtitle_scene_freshness_sec', value=5.0),
+        Parameter('subtitle_max_ttl_sec', value=1.0),
     ])
     sender = SubtitleInputNode(context=context)
     observer = Node('subtitle_test_observer', context=context)
@@ -71,6 +72,12 @@ def ros_subtitles():
             and sender._scene_publisher.get_subscription_count() >= 2
             and bridge._publisher.get_subscription_count() >= 1
         ))
+        assert sender.publish_navigation('HOME')
+        spin_until(executor, lambda: len(captions) == 1)
+        assert captions[0].text == 'พร้อมนำทางครับ'
+        spin_until(executor, lambda: len(states) == 1)
+        captions.clear()
+        states.clear()
         yield executor, bridge, sender, captions, states, scenes
     finally:
         for node in nodes:
@@ -80,7 +87,7 @@ def ros_subtitles():
         context.shutdown()
 
 
-def test_actual_messages_capture_clock_dedup_fallback_and_clear(ros_subtitles):
+def test_actual_messages_select_one_caption_and_clear(ros_subtitles):
     executor, bridge, sender, captions, states, scenes = ros_subtitles
     assert sender.publish_scene('ภาพเก่า', old=True)
     spin_until(executor, lambda: len(scenes) == 1)
@@ -95,29 +102,45 @@ def test_actual_messages_capture_clock_dedup_fallback_and_clear(ros_subtitles):
     assert captions[-1].text == 'เห็นคนอยู่ด้านหน้า'
     assert captions[-1].request_id == ''
     assert captions[-1].observation_id == scenes[-1].observation_id
-    assert 0 < timestamp_ns(captions[-1].ttl) <= 150_000_000
+    assert 0 < timestamp_ns(captions[-1].ttl) <= 1_000_000_000
 
     assert sender.publish_navigation('NAVIGATING', 'A')
     spin_until(executor, lambda: len(captions) == 2 and len(states) == 1)
-    combined = captions[-1]
-    assert combined.text == 'กำลังนำทางไปจุด A · เห็นคนอยู่ด้านหน้า'
-    assert combined.request_id == states[-1].request_id
-    assert combined.observation_id == scenes[-1].observation_id
-    expiry_ns = timestamp_ns(combined.stamp) + timestamp_ns(combined.ttl)
-    assert expiry_ns <= timestamp_ns(states[-1].stamp) + 800_000_000
+    navigation = captions[-1]
+    assert navigation.text == 'กำลังพาไปจุด Aครับ'
+    assert navigation.request_id == states[-1].request_id
+    assert navigation.observation_id == ''
+    expiry_ns = timestamp_ns(navigation.stamp) + timestamp_ns(navigation.ttl)
+    assert expiry_ns <= timestamp_ns(states[-1].stamp) + 300_000_000
     assert expiry_ns <= timestamp_ns(scenes[-1].header.stamp) + 1_800_000_000
 
+    heartbeat = deepcopy(states[-1])
+    heartbeat.stamp = sender.get_clock().now().to_msg()
+    sender._navigation_publisher.publish(heartbeat)
+    spin_until(executor, lambda: len(states) == 2)
+    spin_for(executor, 0.05)
+    assert len(captions) == 2
+    assert heartbeat.request_id == states[-1].request_id
+
+    assert len(captions) == 2
     spin_for(executor, 0.2)
     assert sender.publish_navigation('NAVIGATING', 'A')
     assert sender.publish_scene('เห็นคนอยู่ด้านหน้า')
-    spin_until(executor, lambda: len(states) == 2 and len(scenes) == 3)
+    spin_until(executor, lambda: len(states) == 3 and len(scenes) == 3)
     spin_for(executor, 0.1)
-    assert len(captions) == 4
-    assert states[0].request_id != states[1].request_id
+    assert len(captions) == 3
+    assert states[0].request_id == states[1].request_id
+    assert states[1].request_id != states[2].request_id
     assert timestamp_ns(states[1].stamp) > timestamp_ns(states[0].stamp)
+    assert timestamp_ns(states[2].stamp) > timestamp_ns(states[1].stamp)
     assert scenes[1].observation_id != scenes[2].observation_id
+    spin_for(executor, 0.4)
+    assert captions[-1].text == ''
+    assert len(captions) == 4
+    assert sender.publish_scene('พบโต๊ะ')
+    spin_until(executor, lambda: len(scenes) == 4)
     spin_until(executor, lambda: len(captions) == 5)
-    assert captions[-1].text == 'เห็นคนอยู่ด้านหน้า'
+    assert captions[-1].text == 'พบโต๊ะ'
     assert captions[-1].request_id == ''
     assert captions[-1].observation_id == scenes[-1].observation_id
     spin_until(executor, lambda: len(captions) == 6)
@@ -130,13 +153,15 @@ def test_actual_messages_capture_clock_dedup_fallback_and_clear(ros_subtitles):
 
 def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles):
     executor, bridge, sender, captions, states, scenes = ros_subtitles
+    baseline = len(captions)
     assert sender.publish_navigation('READY')
-    spin_until(executor, lambda: len(captions) == 1 and len(states) == 1)
+    spin_until(executor, lambda: len(states) == 1)
+    ready_state = states[-1]
     for sec, nanosec in (
-        (states[0].stamp.sec, 1_000_000_000),
+        (ready_state.stamp.sec, 1_000_000_000),
         (-1, 0),
-        (states[0].stamp.sec + 100, 0),
-        (states[0].stamp.sec, states[0].stamp.nanosec),
+        (ready_state.stamp.sec + 100, 0),
+        (ready_state.stamp.sec, ready_state.stamp.nanosec),
     ):
         message = NavigationState()
         message.stamp.sec = sec
@@ -150,7 +175,8 @@ def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles
     sender._scene_publisher.publish(scene)
     spin_until(executor, lambda: len(states) == 5 and len(scenes) == 1)
     spin_for(executor, 0.1)
-    assert [caption.text for caption in captions] == ['พร้อมนำทาง']
+    assert captions[baseline].text == 'พร้อมนำทางครับ'
+    assert all(caption.text != 'การนำทางขัดข้องครับ' for caption in captions)
 
 
 def test_failed_intent_result_publishes_fixed_notice_with_rejected_request_id(ros_subtitles):
@@ -184,7 +210,8 @@ def test_interactive_commands_publish_once_and_validate_inputs(ros_subtitles):
     assert sender.handle_line('/old')
     assert sender.handle_line('/unknown')
     spin_for(executor, 0.1)
-    assert states == scenes == captions == []
+    assert states == [] and scenes == []
+    assert captions == []
     for command in (
         '/nav NAVIGATING A', '/nav ARRIVED A',
         '/nav RETURNING_HOME', '/nav HOME',

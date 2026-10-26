@@ -2,7 +2,24 @@
 
 รับข้อความจาก Backend แล้วใช้ Groq แปลเป็นคำสั่งนำทาง ส่ง ROS 2 Action ให้ Robot และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพของ VLM
 
-คู่มือนี้ใช้ Ubuntu 24.04, ROS 2 Jazzy, Python 3.12 และ Bash เปิด Backend จริงกับ mock Robot เพื่อทดสอบข้อความและเสียงจากเว็บ มีคำสั่งเปิด VLM เพิ่ม ส่วน VR และการเดินทางบน Robot จริงต้องทดสอบแยก
+คู่มือนี้ใช้ Ubuntu 24.04, ROS 2 Jazzy, Python 3.12 และ Bash มีทั้งเดโม Backend กับ mock Robot และการเชื่อม Robot จริง สถานะล่าสุดกับงานที่ต้องทำต่ออยู่ด้านล่าง ส่วน VLM พักไว้ระหว่างตรวจการนำทาง
+
+## ส่งต่องานให้ทีม Robot วันที่ 26 ตุลาคม 2026
+
+งานยังไม่เสร็จ ผู้ใช้ทดสอบส่ง Action ไป `B` แล้วหุ่นเดินได้ และรายงานว่าสั่งงานหุ่นได้แล้ว แต่เมื่อสั่งครั้งที่สองหรือสามยังพบปัญหา ยังไม่ได้เก็บข้อความ error, request ID, Action result และ NavigationState ครบ จึงยังระบุสาเหตุหรือยืนยันการนำทางต่อเนื่องไม่ได้ ให้ทีม Robot ใช้ repo นี้ตรวจต่อร่วมกับ bridge และ Nav2
+
+สิ่งที่เปลี่ยนในฝั่ง LLM รอบนี้:
+
+- ใช้กติกาจากชุด `llm_abc_fix.zip` ของทีม Robot ใน `intent_logic/policy.py` และ `testing/mock_robot.py` ปรับ import order ให้ผ่าน lint โดยคงพฤติกรรมจากแพตช์
+- รับปลายทาง A/B/C การกลับจุดเริ่มต้นใช้ A งานเดินใช้ `READY` → `NAVIGATING` → `ARRIVED` ไม่ต้องกลับ HOME ระหว่างจุด
+- `ARRIVED` ต้องมี `ready_for_goal: true` และหลัง Action เดิมจบ intent ต้องเห็น source timestamp ใหม่กว่าเวลาปล่อยงานเดิม ห้ามข้ามกฎนี้เพียงเพราะถึงจุดหมายแล้ว
+- Mock ตรวจ `valid_until`, ปฏิเสธ `start`, ส่ง cancel error_code 1 และ shutdown error_code 99 ใช้ state publisher แบบ RELIABLE/TRANSIENT_LOCAL
+- Subtitle เลือกข้อความเดียว แยก navigation event ออกจาก heartbeat ไม่ต่ออายุหรือเล่นข้อความเดิมซ้ำ จัดลำดับ fault, notice, navigation แล้วจึง scene
+- เพิ่ม `run_robot.sh` เพื่อเปิด intent กับ subtitle ด้วย profile robot ชุดเดียวกัน กด Ctrl+C เพื่อหยุดทั้งคู่
+
+การเริ่มทำงานบนเครื่องใหม่ให้ clone branch `feature/destination-admission-subtitle` ไม่ใช่ main แล้วทำ [setup และ build](#setup-สำหรับเครื่องใหม่) ก่อนเปิด [สคริปต์เชื่อม Robot](#เปิดด้วยสคริปต์เมื่อเชื่อม-robot-จริง) API keys, `.env`, venv, build/install, กล้องทดลองใน `/tmp` และ backup ไม่อยู่ใน commit ต้องตั้งค่าบนเครื่องใหม่เอง
+
+ฝั่ง Backend เป็นอีก repo และยังมีการแก้ที่ไม่ได้เผยแพร่ในรอบ commit ฝั่ง LLM นี้ เช่น `START_BOOTH_ID=A`, mock จบที่ REACHED และ wrapper `run_robot.sh` อย่าสมมติว่า clone Backend เก่าแล้วมีครบ ใช้ `run_booth.sh` เดิมตามคำสั่งด้านล่าง และตั้ง `START_BOOTH_ID=A` ใน `.env` ของ Backend ก่อนทดสอบ Staff/Auto-return
 
 ## สถาปัตยกรรม
 
@@ -21,7 +38,7 @@ flowchart LR
 
 | ส่วน | หน้าที่ |
 | --- | --- |
-| Backend ใน repo แยก | รับข้อความ ตรวจ session ดูแล inactivity และส่งคำสั่งกลับ `start` เมื่อจบ session ตามเงื่อนไขของ Backend |
+| Backend ใน repo แยก | รับข้อความ ตรวจ session ดูแล inactivity และส่งคำสั่งกลับ `A` เมื่อจบ session ตามเงื่อนไขของ Backend |
 | `src/agent_pkg` | แปล intent ตรวจความพร้อม ส่ง Action ติดตามผล และสร้าง subtitle |
 | `src/ai_interfaces` | กำหนด `UserRequest`, `IntentResult`, `NavigationState`, `SceneObservation`, `Subtitle` และ Action `GuideToDestination` ที่ทุกส่วนใช้ร่วมกัน |
 | `src/vlm_pkg` | รับภาพจากกล้อง เรียกโมเดลภาพบน Groq แล้วส่งคำบรรยายฉาก |
@@ -29,11 +46,11 @@ flowchart LR
 ภายใน `agent_pkg` แยกหน้าที่ดังนี้:
 
 - `intent_node.py` เชื่อม ROS กับ `intent_logic/controller.py` ซึ่งดูแลงานและผล Action ส่วน `groq/` เรียกโมเดล และ `commands/` รับส่ง Action
-- `intent_logic/policy.py` รวมกติกาการส่งงาน ค่าเริ่มต้นอนุญาตบูธถัดไปจาก `ARRIVED` หลัง Action เดิมจบ หากต้องรอ `HOME` ให้ตั้ง `DEFAULT_DISPATCH_POLICY` เป็น `DispatchPolicy(allow_next_goal_after_arrival=False)`
+- `intent_logic/policy.py` รวมกติกาการส่งงาน รับงานถัดไปจาก `READY` หรือ `ARRIVED` เมื่อ `ready_for_goal: true` สถานะยังสดและใหม่กว่าการปล่อย Action เดิม
 - `subtitle_node.py` รับข้อมูลผ่าน ROS แล้วให้ `subtitle_logic/` เลือกข้อมูลสด สร้างข้อความ กำหนด TTL และกันข้อความซ้ำ ไม่เรียก LLM เพิ่ม
 - `testing/` มี mock Robot และตัวส่งข้อมูลทดลอง ส่วน `test/` เก็บชุดทดสอบอัตโนมัติ
 
-intent รองรับจุด A/B/C โดยใช้ destination_id `A`, `B`, `C` ส่วน visitor "กลับจุดเริ่มต้น" ตีความเป็น A และคำสั่ง Staff/Auto-return ใช้ system ID `start`
+intent รองรับจุด A/B/C โดยใช้ destination_id `A`, `B`, `C` ส่วน visitor "กลับจุดเริ่มต้น" ตีความเป็น A และคำสั่ง Staff/Auto-return ใช้ `A` เช่นกัน
 
 `/guide/intent_result` รายงานผลการตีความจาก `intent_node` ให้ Backend แสดงบนเว็บและตรวจด้วย `ros2 topic echo` ได้ `NAVIGATE` แสดงปลายทางที่ตีความได้ แต่สถานะ Action กับตำแหน่ง Robot ยังคงมาจาก Robot
 
@@ -136,7 +153,7 @@ source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
 หากชื่อเครื่อง Robot ต่างจากนี้ ให้ตั้ง `TURTLEBOT_ROBOT_HOST` ก่อน source หากเครือข่ายหา hostname ไม่ได้ ให้ระบุ IP ปัจจุบันของ Robot VM:
 
 ```bash
-export TURTLEBOT_ROBOT_IP=10.208.101.194  # เปลี่ยนเป็น IP ปัจจุบันของ Robot VM
+export TURTLEBOT_ROBOT_IP=10.202.238.194  # ค่าที่ทดสอบวันที่ 26 ต.ค.; เปลี่ยนตามเครือข่ายปัจจุบัน
 source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
 ```
 
@@ -225,7 +242,7 @@ ROS_PROFILE=local USE_MOCK_ROS2=false HOST=0.0.0.0 PORT=8000 bash ./run_booth.sh
 
 แตะไมค์หนึ่งครั้งเพื่อเริ่ม แตะอีกครั้งเพื่อหยุดและส่ง หรือกดค้างแล้วปล่อยเพื่อส่ง หากต้องฟังไฟล์เสียงที่ส่งจริง ใช้ `?debug_audio=1` เช่น <http://localhost:8000/?debug_audio=1>
 
-visitor "กลับจุดเริ่มต้น" หรือ "กลับ start" ตีความเป็น A ส่วน Staff/Auto-return ส่ง system destination `start` พิกัด A/B/C ให้ทีม Robot map จริง
+visitor "กลับจุดเริ่มต้น" หรือ "กลับ start" ตีความเป็น A ส่วน Staff/Auto-return ส่ง destination `A` พิกัด A/B/C ให้ทีม Robot map จริง
 
 ### Terminal 5: VLM พร้อมกล้อง (เลือกเปิด)
 
@@ -260,6 +277,31 @@ ros2 topic echo /guide/intent_result ai_interfaces/msg/IntentResult --no-daemon 
 source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
 ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle --no-daemon --qos-reliability reliable
 ```
+
+### เปิดด้วยสคริปต์เมื่อเชื่อม Robot จริง
+
+ใช้ IP ปัจจุบันของ Robot VM ในทั้งสองคำสั่ง ตัวอย่างด้านล่างใช้ `10.202.238.194` หยุด intent, subtitle และ Backend ตัวเดิมก่อนเปิดชุดนี้
+
+Terminal 1 เปิด intent กับ subtitle โดยใช้ domain 30 และ Discovery Server เดียวกัน:
+
+```bash
+bash ~/ros2_ws/turtlebot-llm/run_robot.sh 10.202.238.194
+```
+
+Terminal 2 เปิด Backend กับหน้าเว็บจากอีก repo โดยใช้ launcher เดิมที่เผยแพร่แล้ว ตั้ง `.env` ของ Backend ให้มี `START_BOOTH_ID=A` ก่อน แล้วรันครบชุดนี้เพื่อแทน environment local ที่อาจค้างอยู่:
+
+```bash
+export TURTLEBOT_ROBOT_IP=10.202.238.194
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-/booth_web_controller
+ROS_PROFILE=robot USE_MOCK_ROS2=false HOST=0.0.0.0 PORT=8000 bash ./run_booth.sh
+```
+
+คำสั่ง source จะเปลี่ยน directory กลับ repo LLM จึงต้อง `cd` เข้า `booth_web_controller` ตามตัวอย่าง หากได้รับ Backend wrapper `run_robot.sh` รุ่นใหม่แล้ว ใช้ `bash ./run_robot.sh 10.202.238.194` แทนชุดนี้ได้
+
+กด Ctrl+C ในแต่ละ terminal เพื่อหยุด ฝั่ง LLM จะหยุดทั้งสอง node หาก node ใดจบ คำสั่ง Backend กำหนด `ROS_PROFILE=robot` และ `USE_MOCK_ROS2=false` ทับค่า local ใน `.env` ส่วนกล้องและ VLM เปิดแยกเมื่อจำเป็น
+
+หากไม่ส่ง IP สคริปต์จะใช้ `TURTLEBOT_ROBOT_IP` ที่ export ไว้ หรือ resolve hostname ตาม setup เดิม สคริปต์เหล่านี้ไม่ build แพ็กเกจให้
 
 ### เปลี่ยนไปใช้ Robot จริง
 
@@ -311,7 +353,7 @@ timeout 12s ros2 topic echo /robot/navigation_state ai_interfaces/msg/Navigation
 
 source `setup_demo_auto_ip.sh robot` แยกใน terminal ของ intent, subtitle และ ROS CLI ปิด `mock_robot` ใน domain นี้เพื่อไม่ให้มี Action server ชื่อเดียวกันซ้ำ
 
-Backend ที่เปิด ROS node ต้องใช้ domain, Discovery Server และ interface version เดียวกันด้วย `setup_demo_auto_ip.sh` โหลด overlay ของ workspace นี้เท่านั้น จึงให้ source workspace/overlay ของ Backend ตามปกติ แล้วตั้งค่า ROS network ให้ตรงกับ profile `robot`
+Backend ที่เปิด ROS node ต้องใช้ domain, Discovery Server และ interface version เดียวกันด้วย `run_booth.sh` source shared setup ของ repo นี้ให้อัตโนมัติเมื่อกำหนด `ROS_PROFILE=robot` ไม่ต้องสร้าง ROS overlay อีกชุดให้ Backend
 
 ตรวจรับสถานะหนึ่งข้อความโดยข้าม daemon:
 
@@ -325,22 +367,106 @@ timeout 12s ros2 topic echo /robot/navigation_state \
 
 หาก echo รับข้อมูลได้แต่ `ros2 topic list` ไม่เห็น ให้รัน `timeout 12s ros2 topic list --no-daemon --spin-time 5 -t` ใน terminal เดียวกัน การระบุชื่อ topic และชนิด message ทำให้ echo สร้าง subscription ได้โดยตรง ส่วน list ต้องใช้ข้อมูล ROS graph หาก list แบบข้าม daemon เห็น topic ให้ตรวจ daemon เดิมว่ารันด้วย config เก่าหรือไม่
 
-เมื่อรับสถานะสดได้แล้ว ให้เปิด `intent_node` และ `subtitle_node` ตามคำสั่งเดโมด้านบน การรับสถานะสำเร็จยังไม่ยืนยันการส่ง Action หรือการเดินทาง ตรวจ Action server แยกหลังเปิด daemon ด้วย config ปัจจุบันตามหัวข้อ setup:
+เมื่อรับสถานะสดได้แล้ว ให้เปิด intent กับ subtitle ด้วย `run_robot.sh` หรือ source profile robot ก่อนรันแต่ละ node การรับสถานะสำเร็จอย่างเดียวไม่ยืนยันการส่ง Action ตรวจ Action server แยกตาม config ปัจจุบัน:
 
 ```bash
 timeout 12s ros2 action info /guide/navigate
 ```
 
-เอกสาร Robot ระบุ Action goal เป็น `request_id`, `destination_id`, `valid_until` และคง result/feedback ตาม interface ใน repo แต่ยังไม่ได้เทียบไฟล์ interface จริงจาก peer จึงยังยืนยัน wire schema กับ Robot ไม่ได้ ใช้ `ros2 action send_goal` กับ integration mock ของ Robot โดยสร้าง request ID ใหม่และ deadline จาก system time ปัจจุบัน (อย่าส่ง goal จริงระหว่าง setup/local test) รับ `ABORTED`/error 15 จาก Robot ที่ยัง `NOT_READY` ถือเป็นหลักฐาน Action transport เท่านั้น ไม่ได้แปลว่าเดินสำเร็จ
+Action Goal ใช้ `request_id`, `destination_id`, `valid_until` ผู้ใช้ยืนยันวันที่ 26 ตุลาคม 2026 ว่าส่ง goal B ไป Robot จริงแล้วหุ่นเดินได้ เป็นหลักฐานว่าคำสั่งรอบนั้นเชื่อมถึง Robot ส่วนการรับงานต่อเนื่องครั้งที่สอง–สามยังมีปัญหาและต้องตรวจต่อ ผล `ABORTED` หรือ Robot ยัง `NOT_READY` ไม่ถือว่าเดินสำเร็จ
 
-ตัวอย่างสร้าง deadline 30 วินาทีและส่ง goal ในรอบ integration ที่ได้รับอนุญาตแล้ว:
+คำสั่งที่ใช้ทดสอบ goal B กับ Robot จริง สร้าง request ID ใหม่ทุกครั้งและ deadline 120 วินาทีจาก system time ก่อนรันต้องให้ทีม Robot ยืนยันพื้นที่และความพร้อม เพราะคำสั่งนี้ทำให้หุ่นเคลื่อนที่:
 
 ```bash
-read -r goal_sec goal_nanosec < <(python -c 'import time; n=time.time_ns()+30_000_000_000; print(*divmod(n, 1_000_000_000))')
-ros2 action send_goal /guide/navigate ai_interfaces/action/GuideToDestination \
-  "{request_id: integration-$(date +%s), destination_id: A, valid_until: {sec: $goal_sec, nanosec: $goal_nanosec}}" --feedback
+GOAL="$(python3 -c 'import json,time,uuid; print(json.dumps({"request_id":"llm-test-"+str(uuid.uuid4()),"destination_id":"B","valid_until":{"sec":int(time.time())+120,"nanosec":0}}))')"
+ros2 action send_goal /guide/navigate \
+	ai_interfaces/action/GuideToDestination "$GOAL" --feedback
 ```
 
-Backend ปัจจุบันเติม `valid_until` ให้ Action ที่ส่งตรง เช่นกลับ `start` แล้ว โดยใช้ ROS clock ณ เวลาส่ง บวก `DIRECT_ACTION_VALIDITY_SEC` ซึ่งมีค่าเริ่มต้น 30 วินาที ตรวจว่า Backend ที่นำไปรันมีการตั้งค่านี้และใช้ `ai_interfaces` รุ่นเดียวกับ Robot หากเปลี่ยน interface ให้ rebuild workspace ที่เกี่ยวข้อง แล้วหยุดและเริ่ม process ที่โหลด interface เก่าขึ้นใหม่
+Backend ปัจจุบันเติม `valid_until` ให้ Action ที่ส่งตรง เช่นกลับ `A` แล้ว โดยใช้ ROS clock ณ เวลาส่ง บวก `DIRECT_ACTION_VALIDITY_SEC` ซึ่งมีค่าเริ่มต้น 30 วินาที ตรวจว่า Backend ที่นำไปรันมีการตั้งค่านี้และใช้ `ai_interfaces` รุ่นเดียวกับ Robot หากเปลี่ยน interface ให้ rebuild workspace ที่เกี่ยวข้อง แล้วหยุดและเริ่ม process ที่โหลด interface เก่าขึ้นใหม่
 
-intent ยังยอมรับบูธถัดไปหลัง `ARRIVED` แต่คู่มือ Robot กำหนดให้กลับ `start` ก่อน จึงควรทดสอบหนึ่ง goal ต่อรอบ ส่งกลับ `start` และรอ `HOME` พร้อม `ready_for_goal: true` ก่อนเริ่มรอบถัดไป หากต้องการให้ intent ใช้กติกาเดียวกับ Robot ให้ตั้ง `DEFAULT_DISPATCH_POLICY` เป็น `DispatchPolicy(allow_next_goal_after_arrival=False)` ใน `src/agent_pkg/agent_pkg/intent_logic/policy.py`
+ยึด Robot Bridge A/B/C: เริ่มที่ `READY` แล้วส่ง `NAVIGATING` และ `ARRIVED` โดยรับงานถัดไปเมื่อ `ready_for_goal: true` และ source timestamp ใหม่กว่าการปล่อย Action เดิม ไม่ต้องกลับ HOME ระหว่างจุด การกลับจุดเริ่มต้นใช้ goal `A` และจบด้วย `ARRIVED` เช่นกัน ตั้ง `START_BOOTH_ID=A` ใน Backend และอย่าเปิด mock Robot บน domain ของหุ่นจริง
+
+## ปัญหาที่พบและวิธีตรวจต่อ
+
+### เว็บส่งคำขอแล้ว intent ไม่รับ เพราะ ROS domain ต่างกัน
+
+หลักฐานที่พบจริงคือ Backend publish `/guide/user_request` และ echo เห็นข้อความ แต่ `ros2 topic info` รายงาน publisher 1, subscription 0 ใน graph นั้น Terminal intent ใช้ domain 30/SUBNET กับ Discovery Server ส่วน Backend/echo ใช้ domain 83/LOCALHOST
+
+แก้โดยเปิด intent และ Backend ด้วย profile robot และ IP ปัจจุบันเดียวกัน เริ่ม process ใหม่หลังเปลี่ยน environment การ source ใน terminal อื่นไม่เปลี่ยน process เดิม ใช้สคริปต์ในหัวข้อเชื่อม Robot เพื่อลดการลืมตั้งค่า
+
+ตรวจใน terminal ที่ source profile robot แล้ว:
+
+```bash
+printenv ROS_DOMAIN_ID RMW_IMPLEMENTATION ROS_AUTOMATIC_DISCOVERY_RANGE \
+	ROS_DISCOVERY_SERVER FASTRTPS_DEFAULT_PROFILES_FILE
+ros2 topic info /guide/user_request --verbose --no-daemon
+ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest \
+	--no-daemon --qos-reliability reliable
+```
+
+ค่าที่ต้องเห็นคือ domain 30, `rmw_fastrtps_cpp`, SUBNET และ server `IP:11811` เมื่อเปิดทั้งสองฝั่งแล้ว graph ต้องพบ subscriber `intent_node` ส่งจากเว็บหลัง node เปิดและ discovery พร้อม เพราะ UserRequest ใช้ VOLATILE ไม่ replay ข้อความที่ส่งก่อน subscribe
+
+### สั่งครั้งแรกเดินได้ แต่ครั้งที่สองหรือสามยังมีปัญหา
+
+ยังไม่ทราบ root cause อย่าแก้ด้วยการข้าม readiness, เพิ่ม freshness หรือ restart ซ้ำจนดูเหมือนหาย ให้เก็บหลักฐานของคำสั่งที่ผ่านและคำสั่งที่ไม่ผ่านในรอบเดียวกัน
+
+เปิด echo แต่ละรายการใน terminal แยก โดย source profile robot และใช้ IP เดียวกับ intent ก่อนทุกครั้ง:
+
+```bash
+export TURTLEBOT_ROBOT_IP=10.202.238.194  # เปลี่ยนเป็น IP ปัจจุบัน
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh robot
+ros2 topic echo /robot/navigation_state ai_interfaces/msg/NavigationState \
+	--no-daemon --qos-reliability reliable --qos-durability transient_local
+```
+
+```bash
+ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --no-daemon
+```
+
+```bash
+ros2 topic echo /guide/intent_result ai_interfaces/msg/IntentResult --no-daemon
+```
+
+```bash
+ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle --no-daemon
+```
+
+ทดสอบทีละคำขอ เก็บ `request_id` จากเว็บหรือ UserRequest แล้วจับคู่กับ intent log, NavigationState และ Action result ฝั่ง Robot ตรวจตามลำดับนี้:
+
+1. คำขอใหม่มี request ID ใหม่และ intent พิมพ์ `Received request` หรือไม่
+2. ผล intent เป็น NAVIGATE หรือ FAILED พร้อม error_code อะไร ผล NAVIGATE ยืนยันการตีความเท่านั้น ยังไม่ยืนยัน Robot รับ goal
+3. Action ก่อนหน้ามี terminal result จริงหรือไม่ ถ้ายังค้างหรือเป็น UNCERTAIN intent จะไม่ส่งงานซ้ำเอง
+4. หลัง terminal result มี heartbeat ใหม่กว่าเวลาที่ intent ปล่อยงานหรือไม่ ตรวจ `phase=ARRIVED`, `ready_for_goal=true`, `error_code=0` และ stamp ยังสดตาม `state_freshness_sec` ซึ่งมีค่าเริ่มต้น 2 วินาที
+5. คำขอใหม่ใช้ A/B/C และ `valid_until` ยังไม่หมดตอน Robot รับหรือไม่ เทียบนาฬิกา system time ของทั้งสองเครื่องด้วย
+6. Robot bridge ยังถือ active goal, reservation หรือ cancel ค้างหรือไม่ และ Nav2 ตอบ terminal state อย่างไร เก็บ log ฝั่ง Robot มาประกอบก่อนสรุป
+
+คำสั่ง B ตรงที่เดินได้พิสูจน์เส้นทาง Action รอบนั้น แต่ไม่ได้พิสูจน์เส้นทาง frontend ทุกขั้นหรือการรับหลาย goal ต่อเนื่อง เรื่อง cancel แล้วกลับ A ระหว่างงานเดิมต้องตรวจร่วมกับทีม Robot เพิ่ม
+
+### แก้ source แล้วตัวรันยังเป็นรุ่นเก่า
+
+เคยพบ source มี A/B/C แต่ตัวรัน import catalog เก่าที่ติดตั้งไว้ จึงตีความปลายทางผิด ให้ build ลง `install-colcon` ที่ setup ใช้ แล้วหยุดและเปิด node ใหม่ อย่าใช้ `install` อีกชุดหรือเพิ่ม `--symlink-install` บน build แบบ copy เดิม
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source /opt/ros/jazzy/setup.bash
+colcon --log-base log-colcon build --build-base build-colcon \
+	--install-base install-colcon --packages-select ai_interfaces agent_pkg \
+	--cmake-args -DAMENT_CMAKE_SYMLINK_INSTALL=OFF
+source install-colcon/setup.bash
+python3 -c 'import agent_pkg.intent_logic.policy as p; from agent_pkg.catalog.destinations import DESTINATION_IDS; print(p.__file__); print(DESTINATION_IDS)'
+```
+
+### กล้องและ VLM ที่พักไว้
+
+การใช้งานจริงจะรับ stream จากกล้องบน TurtleBot3 Burger ผ่าน ROS image topic ส่วน iPhone → Camo บน Windows → WSL ใช้ทดสอบเท่านั้น ตัวเชื่อมกล้องใน `/tmp/iphone-vlm` ไม่ได้อยู่ใน repo และไม่จำเป็นต่อ intent/navigation
+
+ระหว่างทดลอง Windows ส่งผ่าน `localhost` ช้าหลายวินาทีจนตัวรับคืน `400 stale frame` เปลี่ยนเป็น `127.0.0.1` แล้วส่งต่อเนื่องได้ เคยเลือก WSL distro ผิดเพราะ default เป็น Debian ไฟล์จริงอยู่ Ubuntu-24.04 ต้องระบุ `wsl.exe -d Ubuntu-24.04` ตอนคัดลอกไฟล์
+
+กล้องโน้ตบุ๊กเคยเปิดไม่ได้เพราะ user ไม่มีสิทธิ์กลุ่ม video ต้องเพิ่มกลุ่มและเปิด shell ที่ใช้สิทธิ์ใหม่ก่อนรัน ส่วน VLM เคยตอบ Groq HTTP 429 พร้อมรอ 347 วินาที ยังไม่ได้ระบุว่าชน requests หรือ tokens รายช่วงใด การตั้ง `interval_sec=30` ไม่รับประกันว่าจะไม่ชนลิมิต จึงพัก VLM ไว้ก่อน ไม่ถือเป็นสาเหตุของปัญหารับ goal ต่อเนื่องจนกว่าจะมีหลักฐาน
+
+### ขอบเขตผลทดสอบของ agent
+
+Logic และ adapter tests ฝั่ง agent ผ่าน 247 tests โดยแยก ROS pub/sub integration ที่ sandbox เปิด UDP ไม่ได้ออก มี mock contract tests แบบไม่เปิด node สำหรับ A/B/C, expiry, cancel และ shutdown Build ai_interfaces/agent_pkg แบบ copy ผ่าน และตรวจ installed imports ตรงกับ source แล้ว
+
+สคริปต์ `run_robot.sh` ผ่าน syntax check และทดสอบด้วย process จำลองว่าใช้ robot profile, Ctrl+C หยุดสอง node และ node ใดจบจะหยุดอีก node ผลเหล่านี้ไม่ยืนยันการเดินหลาย goal บนหุ่นจริง ให้ทีม Robot ทดสอบต่อจากปัญหาที่เปิดค้างด้านบน

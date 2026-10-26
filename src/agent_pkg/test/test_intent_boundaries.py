@@ -98,11 +98,16 @@ def test_terminal_requires_a_new_source_readiness_stamp():
     assert not robot_ready(state, now_ns=100, freshness_ns=10, after_ns=100)
 
 
-def test_arrived_permits_next_goal_without_advertising_robot_readiness():
+def test_arrived_requires_robot_readiness_and_a_new_source_stamp():
     state = RobotState(100, 'ARRIVED', False, 0)
-    assert robot_ready(state, now_ns=100, freshness_ns=10)
-    assert robot_ready(state, now_ns=100, freshness_ns=10, after_ns=100)
+    assert not robot_ready(state, now_ns=100, freshness_ns=10)
+    ready = RobotState(100, 'ARRIVED', True, 0)
+    assert robot_ready(ready, now_ns=100, freshness_ns=10)
+    assert not robot_ready(ready, now_ns=100, freshness_ns=10, after_ns=100)
+    assert not robot_ready(ready, now_ns=105, freshness_ns=10, after_ns=101)
+    assert robot_ready(RobotState(102, 'ARRIVED', True, 0),
+                       now_ns=105, freshness_ns=10, after_ns=101)
     assert not robot_ready(
-        state, now_ns=100, freshness_ns=10, after_ns=100,
+        ready, now_ns=100, freshness_ns=10,
         policy=DispatchPolicy(allow_next_goal_after_arrival=False),
     )

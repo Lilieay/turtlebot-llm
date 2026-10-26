@@ -36,12 +36,12 @@ class DispatchPolicy:
     def permits_phase(self, phase: str, ready_for_goal: bool) -> bool:
         if phase in ('READY', 'HOME'):
             return ready_for_goal
-        return self.allow_next_goal_after_arrival and phase == 'ARRIVED'
+        return (self.allow_next_goal_after_arrival
+                and phase == 'ARRIVED' and ready_for_goal)
 
     def requires_state_after_terminal(self, phase: str) -> bool:
-        return not (
-            self.allow_next_goal_after_arrival and phase == 'ARRIVED'
-        )
+        # A terminal state never bypasses the source-timestamp watermark.
+        return True
 
 
 DEFAULT_DISPATCH_POLICY = DispatchPolicy()

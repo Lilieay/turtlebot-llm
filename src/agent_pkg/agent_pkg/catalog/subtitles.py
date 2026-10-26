@@ -10,13 +10,13 @@ REQUEST_FAILURE_MESSAGES = {
 }
 
 NAVIGATION_PHRASES = {
-    'NOT_READY': 'หุ่นยนต์ยังไม่พร้อมนำทาง',
-    'READY': 'พร้อมนำทาง',
-    'NAVIGATING': 'กำลังนำทางไป{destination}',
-    'ARRIVED': 'ถึง{destination}แล้ว',
-    'RETURNING_HOME': 'กำลังกลับจุดรอ',
-    'HOME': 'กลับถึงจุดรอแล้ว',
-    'CANCELED': 'ยกเลิกการนำทางแล้ว',
-    'FAILED': 'การนำทางขัดข้อง',
-    'UNKNOWN': 'ยังไม่ทราบสถานะหุ่นยนต์',
+    'NOT_READY': 'หุ่นยนต์ยังไม่พร้อมนำทางครับ',
+    'READY': 'พร้อมนำทางครับ',
+    'NAVIGATING': 'กำลังพาไป{destination}ครับ',
+    'ARRIVED': 'ถึง{destination}แล้วครับ',
+    'RETURNING_HOME': 'กำลังกลับจุดรอครับ',
+    'HOME': 'กลับถึงจุดรอแล้วครับ',
+    'CANCELED': 'ยกเลิกการนำทางแล้วครับ',
+    'FAILED': 'การนำทางขัดข้องครับ',
+    'UNKNOWN': 'ยังไม่ทราบสถานะหุ่นยนต์ครับ',
 }

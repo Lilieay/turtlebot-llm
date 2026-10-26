@@ -1,6 +1,6 @@
 # Goal: Robot maps the destination ID to its waypoint and calls Nav2.
 string request_id
-# booth_09, booth_10, or start. Only the system requests start after session end.
+# A, B, or C. Return-to-start requests use A as well.
 string destination_id
 # Robot rejects a goal after this ROS system timestamp.
 builtin_interfaces/Time valid_until

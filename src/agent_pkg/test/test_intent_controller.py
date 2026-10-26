@@ -111,7 +111,7 @@ def make_controller():
         controller.close()
 
 
-def publish_ready(controller, stamp_ns, *, phase='HOME', ready=True, error=0):
+def publish_ready(controller, stamp_ns, *, phase='READY', ready=True, error=0):
     controller.receive_navigation_state(RobotState(stamp_ns, phase, ready, error))
 
 
@@ -326,15 +326,20 @@ def test_incoherent_ready_state_blocks_only_dispatch(make_controller, state):
     assert controller.reported[-1][1].code == 'robot_not_ready'
 
 
-def test_arrived_allows_next_booth_goal_even_when_robot_ready_flag_is_false(make_controller):
+@pytest.mark.parametrize('ready', [False, True])
+def test_arrived_dispatch_requires_robot_ready_flag(make_controller, ready):
     controller, navigation, clock = make_controller(ready_state=False)
-    publish_ready(controller, clock.now_ns, phase='ARRIVED', ready=False)
+    publish_ready(controller, clock.now_ns, phase='ARRIVED', ready=ready)
 
     controller.receive_request(user_request())
     finish_inference(controller)
 
-    assert len(navigation.sent) == 1
-    assert navigation.sent[0][0].request_id == 'request-1'
+    if ready:
+        assert len(navigation.sent) == 1
+        assert navigation.sent[0][0].request_id == 'request-1'
+    else:
+        assert navigation.sent == []
+        assert controller.reported[-1][1].code == 'robot_not_ready'
 
 
 def test_home_only_policy_can_be_selected_without_changing_dispatch_flow(make_controller):
@@ -342,7 +347,7 @@ def test_home_only_policy_can_be_selected_without_changing_dispatch_flow(make_co
         ready_state=False,
         dispatch_policy=DispatchPolicy(allow_next_goal_after_arrival=False),
     )
-    publish_ready(controller, clock.now_ns, phase='ARRIVED', ready=False)
+    publish_ready(controller, clock.now_ns, phase='ARRIVED', ready=True)
 
     controller.receive_request(user_request())
     finish_inference(controller)
@@ -513,7 +518,7 @@ def test_model_exception_logs_class_without_provider_error_text(
     assert controller._logger.messages[-1] == (
         'info',
         "Intent outcome: Failed(code='model_error', "
-            f"exception_type='{error_type.__name__}', message='')",
+        f"exception_type='{error_type.__name__}', message='')",
     )
     assert secret not in repr(controller._logger.messages)
 
