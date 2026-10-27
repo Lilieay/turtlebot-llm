@@ -1,0 +1,9 @@
+# Version used by this experiment; torch wheels depend on OS/Python.
+ultralytics==8.4.189
+torch==2.8.0
+torchvision==0.23.0
+# Prompt tokenizer for YOLOE. Install explicitly instead of runtime auto-install.
+clip @ git+https://github.com/ultralytics/CLIP.git@7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40
+# Keep ROS Jazzy's apt cv_bridge compatible with its NumPy 1.x ABI.
+numpy>=1.26,<2
+opencv-python>=4.8,<4.12

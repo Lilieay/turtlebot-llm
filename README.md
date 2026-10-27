@@ -24,6 +24,7 @@ flowchart LR
 | `src/agent_pkg` | แปล intent ตรวจความพร้อม ส่ง Action ติดตามผล และสร้าง subtitle |
 | `src/ai_interfaces` | กำหนด `UserRequest`, `NavigationState`, `SceneObservation`, `Subtitle` และ Action `GuideToDestination` ที่ทุกส่วนใช้ร่วมกัน |
 | `src/vlm_pkg` | รับภาพจากกล้อง เรียกโมเดลภาพบน Groq แล้วส่งคำบรรยายฉาก |
+| `YOLO` | ทางเลือกตรวจวัตถุด้วย YOLOE บนเครื่อง ไม่ใช้ Cloud token ดู [คู่มือ YOLO](YOLO/README_TH.md) |
 
 ภายใน `agent_pkg` แยกหน้าที่ดังนี้:
 

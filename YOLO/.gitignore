@@ -1,0 +1,7 @@
+# Downloaded encoders, weights, preview results and package metadata.
+*.ts
+*.npz
+*.egg-info/
+outputs/
+weights/
+.cache/
