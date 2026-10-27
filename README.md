@@ -177,6 +177,47 @@ ros2 param get /intent_node clock_skew_sec --no-daemon --spin-time 10
 
 สคริปต์สร้าง `~/.config/tb3/network.json` กับ `ros_profile.xml` และสำรองไฟล์ก่อนเปลี่ยนด้วย suffix `.before-network-*` หาก IP/profile เปลี่ยนขณะ node ยังรัน สคริปต์ปฏิเสธการเปลี่ยนและให้หยุดชุดเดิมก่อน การเปลี่ยน Wi-Fi มักไม่เปลี่ยน Tailscale IP แต่ไม่ได้รับประกันว่า ROS session จะไม่หลุด
 
+### Terminal สำหรับ echo ข้อมูล ROS ผ่าน Tailscale
+
+เปิดแต่ละคำสั่งใน terminal แยกกัน ทุก terminal ต้องโหลด Tailscale setup ก่อน ไม่ source `setup_demo_auto_ip.sh` ทับ หากใช้ VM IP ที่ต่างจากค่าเริ่มต้น ให้ระบุ IP เดียวกับชุดที่รันอยู่หลัง `setup_tailscale_ros.sh`
+
+#### ดูคำขอจาก Frontend
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --no-daemon
+```
+
+#### ดูผลตีความ intent
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /guide/intent_result ai_interfaces/msg/IntentResult --no-daemon
+```
+
+#### ดูสถานะ Robot
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /robot/navigation_state ai_interfaces/msg/NavigationState \
+  --no-daemon --qos-reliability reliable --qos-durability volatile
+```
+
+ใช้ volatile เพื่อรับสถานะใหม่และรองรับ publisher ทั้ง volatile และ transient-local หากยืนยันแล้วว่า Robot publisher เป็น transient-local และต้องการรับสถานะที่เก็บไว้ทันที ให้เปลี่ยนเป็น `--qos-durability transient_local`
+
+#### ดู Subtitle
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle --no-daemon
+```
+
+คำสั่งเหล่านี้อ่านข้อมูลและไม่ส่ง Goal ใช้ `request_id` จับคู่คำขอ ผล intent และสถานะ Robot ผล `NAVIGATE` ยืนยันการตีความเท่านั้น ต้องดู NavigationState และ Action terminal result ใน log intent ร่วมกันเพื่อยืนยันผลการนำทาง
+
 ## ทางเลือก: รัน Robot ผ่าน LAN แยกแต่ละ terminal
 
 ให้ฝั่ง Robot เปิด Discovery Server, Robot Bridge และ Nav2 พร้อม map จุด A/B/C ก่อน คำสั่งเปิดบริการเหล่านี้อยู่ในโปรเจกต์ Robot ไม่เปิด `mock_robot` ซ้อนใน domain ของหุ่นจริง
