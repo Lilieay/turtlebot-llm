@@ -1,5 +1,7 @@
 # TurtleBot3 LLM workspace
 
+การเชื่อมหุ่นจริงปัจจุบันใช้ **Tailscale** ดูคำสั่ง intent, subtitle และ Backend ในหัวข้อ Tailscale ด้านล่าง คำสั่ง LAN เป็นทางเลือกสำหรับเครือข่ายภายใน
+
 ระบบ ROS 2 Jazzy สำหรับแปลคำสั่งภาษาไทยเป็นปลายทาง A/B/C ส่ง Action ให้ TurtleBot3 และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพ VLM ใช้ Ubuntu 24.04, Python 3.12 และ Bash
 
 ## สถาปัตยกรรม
@@ -121,14 +123,61 @@ nano .env
 
 | Profile | Domain | Discovery | ใช้กับ |
 | --- | --- | --- | --- |
-| `robot` | 30 | SUBNET, Fast DDS SUPER_CLIENT, Discovery Server `IP:11811` | Robot จริงหลายเครื่อง |
+| Tailscale (`setup_tailscale_ros.sh`) | 30 | SUPER_CLIENT ผ่าน Tailscale IP | Robot จริงที่ใช้ Tailscale |
+| LAN (`setup_demo_auto_ip.sh robot`) | 30 | SUBNET, Fast DDS SUPER_CLIENT, Discovery Server `IP:11811` | Robot จริงหลายเครื่อง |
 | `local` | 83 | LOCALHOST, UDPv4 | mock Robot บนเครื่องเดียวกัน |
 
 ทุก process ที่ต้องสื่อสารกันต้องใช้ profile, Discovery Server และ interface version เดียวกัน Source ใน terminal หนึ่งไม่เปลี่ยน process หรือ terminal อื่น
 
 `setup_demo_auto_ip.sh` โหลด ROS Jazzy, `install-colcon` และ `.venv` พร้อมเปลี่ยน directory กลับ repo LLM หากไม่ใส่ profile จะใช้ local จึงต้องระบุ `robot` เมื่อเชื่อมหุ่นจริง
 
-## รันกับ Robot จริง แยกแต่ละ terminal
+## รันผ่าน Tailscale กับ Robot จริง (วิธีใช้งานปัจจุบัน)
+
+ใช้ Tailscale ภายใน Ubuntu WSL ที่รัน ROS และปิด Tailscale ฝั่ง Windows ตามข้อจำกัดของ WSL VM ต้องอนุญาตให้เครื่อง LLM ติดต่อได้ทั้ง discovery และ DDS data ผ่าน Tailscale
+
+ก่อนเปลี่ยนจาก LAN ครั้งแรก รอให้ไม่มี Goal ค้างแล้วหยุด intent, subtitle และ Backend เดิม สคริปต์ไม่หยุด node ให้ และไม่ติดตั้ง Tailscale หรือเปลี่ยน firewall ให้
+
+### Terminal 1: Intent
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+bash ./run_tailscale.sh intent
+```
+
+### Terminal 2: Subtitle
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+bash ./run_tailscale.sh subtitle
+```
+
+### Terminal 3: Backend
+
+```bash
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-
+bash booth_web_controller/run_tailscale.sh
+```
+
+ทั้งสามสคริปต์ใช้ Discovery Server `100.127.193.83:11811`, domain 30 และไฟล์ `~/.config/tb3/ros_profile.xml` เดียวกัน สคริปต์ตรวจ Tailscale IP ของ WSL ที่ assign อยู่จริงและใช้ UDP เฉพาะ IP นี้ พร้อม datagram 1200 bytes Intent launcher ใช้ `clock_skew_sec=0.6` ชั่วคราว เปลี่ยนได้ด้วย `TURTLEBOT_CLOCK_SKEW_SEC=0.15 bash ./run_tailscale.sh intent` ค่าเริ่มต้นของ node เมื่อเปิดตรงยังเป็น 0.15
+
+ถ้า Discovery VM เปลี่ยน Tailscale IP ให้ส่ง IP ใหม่เป็น argument สุดท้ายของทั้งสามคำสั่ง หรือ export `TURTLEBOT_TAILSCALE_SERVER_IP` ค่าเดียวกันทุก terminal อย่าใช้ IP ของ Windows แทน VM
+
+### Terminal 4: ตรวจการเชื่อมต่อ
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+python3 tools/tailscale/robot_vm_link_probe.py \
+  --samples 10 --timeout 5 --warmup-sec 2 \
+  --output /tmp/llm_vm_tailscale_link.json
+ros2 param get /intent_node clock_skew_sec --no-daemon --spin-time 10
+```
+
+ห้าม source `setup_demo_auto_ip.sh` ทับหลัง setup Tailscale และห้ามใช้ `run_robot.sh` สำหรับชุด Tailscale เพราะเป็นสคริปต์ LAN เมื่อต้องการกลับ LAN ให้หยุดชุด Tailscale เมื่อไม่มี Goal ค้าง แล้วเปิด terminal ใหม่ด้วยคำสั่ง LAN เดิม
+
+สคริปต์สร้าง `~/.config/tb3/network.json` กับ `ros_profile.xml` และสำรองไฟล์ก่อนเปลี่ยนด้วย suffix `.before-network-*` หาก IP/profile เปลี่ยนขณะ node ยังรัน สคริปต์ปฏิเสธการเปลี่ยนและให้หยุดชุดเดิมก่อน การเปลี่ยน Wi-Fi มักไม่เปลี่ยน Tailscale IP แต่ไม่ได้รับประกันว่า ROS session จะไม่หลุด
+
+## ทางเลือก: รัน Robot ผ่าน LAN แยกแต่ละ terminal
 
 ให้ฝั่ง Robot เปิด Discovery Server, Robot Bridge และ Nav2 พร้อม map จุด A/B/C ก่อน คำสั่งเปิดบริการเหล่านี้อยู่ในโปรเจกต์ Robot ไม่เปิด `mock_robot` ซ้อนใน domain ของหุ่นจริง
 
@@ -442,49 +491,3 @@ ros2 run vlm_pkg vlm_node --ros-args \
 ```
 
 เปิด VLM แยกจาก intent/subtitle เพื่อให้การนำทางและข้อความสถานะ Robot ทำงานต่อได้เมื่อไม่ได้ใช้คำบรรยายภาพ
-
-## รันผ่าน Tailscale
-
-ใช้ Tailscale ภายใน Ubuntu WSL ที่รัน ROS และปิด Tailscale ฝั่ง Windows ตามข้อจำกัดของ WSL VM ต้องอนุญาตให้เครื่อง LLM ติดต่อได้ทั้ง discovery และ DDS data ผ่าน Tailscale
-
-ก่อนเปลี่ยนจาก LAN ครั้งแรก รอให้ไม่มี Goal ค้างแล้วหยุด intent, subtitle และ Backend เดิม สคริปต์ไม่หยุด node ให้ และไม่ติดตั้ง Tailscale หรือเปลี่ยน firewall ให้
-
-### Terminal 1: Intent
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-bash ./run_tailscale.sh intent
-```
-
-### Terminal 2: Subtitle
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-bash ./run_tailscale.sh subtitle
-```
-
-### Terminal 3: Backend
-
-```bash
-cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-
-bash booth_web_controller/run_tailscale.sh
-```
-
-ทั้งสามสคริปต์ใช้ Discovery Server `100.127.193.83:11811`, domain 30 และไฟล์ `~/.config/tb3/ros_profile.xml` เดียวกัน สคริปต์ตรวจ Tailscale IP ของ WSL ที่ assign อยู่จริงและใช้ UDP เฉพาะ IP นี้ พร้อม datagram 1200 bytes Intent launcher ใช้ `clock_skew_sec=0.6` ชั่วคราว เปลี่ยนได้ด้วย `TURTLEBOT_CLOCK_SKEW_SEC=0.15 bash ./run_tailscale.sh intent` ค่าเริ่มต้นของ node เมื่อเปิดตรงยังเป็น 0.15
-
-ถ้า Discovery VM เปลี่ยน Tailscale IP ให้ส่ง IP ใหม่เป็น argument สุดท้ายของทั้งสามคำสั่ง หรือ export `TURTLEBOT_TAILSCALE_SERVER_IP` ค่าเดียวกันทุก terminal อย่าใช้ IP ของ Windows แทน VM
-
-### Terminal 4: ตรวจการเชื่อมต่อ
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-source ./setup_tailscale_ros.sh
-python3 tools/tailscale/robot_vm_link_probe.py \
-  --samples 10 --timeout 5 --warmup-sec 2 \
-  --output /tmp/llm_vm_tailscale_link.json
-ros2 param get /intent_node clock_skew_sec --no-daemon --spin-time 10
-```
-
-ห้าม source `setup_demo_auto_ip.sh` ทับหลัง setup Tailscale และห้ามใช้ `run_robot.sh` สำหรับชุด Tailscale เพราะเป็นสคริปต์ LAN เมื่อต้องการกลับ LAN ให้หยุดชุด Tailscale เมื่อไม่มี Goal ค้าง แล้วเปิด terminal ใหม่ด้วยคำสั่ง LAN เดิม
-
-สคริปต์สร้าง `~/.config/tb3/network.json` กับ `ros_profile.xml` และสำรองไฟล์ก่อนเปลี่ยนด้วย suffix `.before-network-*` หาก IP/profile เปลี่ยนขณะ node ยังรัน สคริปต์ปฏิเสธการเปลี่ยนและให้หยุดชุดเดิมก่อน การเปลี่ยน Wi-Fi มักไม่เปลี่ยน Tailscale IP แต่ไม่ได้รับประกันว่า ROS session จะไม่หลุด
