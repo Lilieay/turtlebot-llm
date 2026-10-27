@@ -152,3 +152,21 @@ def test_action_still_closes_when_controller_close_raises(make_node):
         node.close()
     assert node._timer.is_canceled()
     assert calls == ['controller', 'navigation']
+
+
+
+def test_clock_option_is_exposed_and_wired_as_read_only(make_node):
+    node, c, _, _ = make_node(parameter_overrides=[Parameter('clock_skew_sec', value=0.6)])
+    assert c.config['clock_skew_ns'] == 600_000_000
+    assert node.describe_parameter('clock_skew_sec').read_only
+
+
+def test_default_clock_tolerance_remains_150ms(make_node):
+    node, c, _, _ = make_node()
+    assert c.config['clock_skew_ns'] == 150_000_000
+
+
+@pytest.mark.parametrize('value', [-0.1, 0.6001, float('nan'), float('inf')])
+def test_clock_option_rejects_out_of_bounds_values(make_node, value):
+    with pytest.raises(ValueError, match='clock_skew_sec'):
+        make_node(parameter_overrides=[Parameter('clock_skew_sec', value=value)])

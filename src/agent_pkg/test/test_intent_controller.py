@@ -81,7 +81,7 @@ class FakeLogger:
 def make_controller():
     created = []
 
-    def make(model=None, *, ready_state=True, dispatch_policy=None):
+    def make(model=None, *, ready_state=True, dispatch_policy=None, clock_skew_ns=150_000_000):
         model = model or FakeModel()
         navigation = FakeNavigation()
         reported = []
@@ -97,6 +97,7 @@ def make_controller():
             response_timeout=5.0, result_timeout=60.0,
             dispatch_policy=dispatch_policy or DispatchPolicy(),
             monotonic=lambda: clock.elapsed,
+            clock_skew_ns=clock_skew_ns,
         )
         created.append((controller, model))
         if ready_state:
@@ -907,3 +908,43 @@ def test_recovery_query_timeout_does_not_release_or_retry_goal(make_controller):
     assert c._recovery_future is None
     assert c._active.phase is Phase.UNCERTAIN
     assert len(nav.sent) == 1
+
+
+def test_temporary_600ms_option_dispatches_fresh_550ms_ahead_state(make_controller):
+    c, nav, clock = make_controller(ready_state=False, clock_skew_ns=600_000_000)
+    publish_ready(c, clock.now_ns + 550_000_000)
+    assert c._robot_ready()
+    c.receive_request(user_request())
+    finish_inference(c)
+    assert len(nav.sent) == 1
+
+
+def test_600ms_boundary_and_beyond_are_distinct(make_controller):
+    c, _, clock = make_controller(ready_state=False, clock_skew_ns=600_000_000)
+    publish_ready(c, clock.now_ns + 600_000_001)
+    assert c._navigation is None
+    publish_ready(c, clock.now_ns + 600_000_000)
+    assert c._robot_ready()
+
+
+def test_600ms_option_does_not_accept_old_data_or_refresh_replay(make_controller):
+    c, _, clock = make_controller(ready_state=False, clock_skew_ns=600_000_000)
+    publish_ready(c, clock.now_ns-2_000_000_001)
+    assert c._navigation is None
+    publish_ready(c, clock.now_ns + 550_000_000)
+    clock.elapsed += 3
+    publish_ready(c, clock.now_ns + 550_000_000)
+    assert not c._robot_ready()
+
+
+def test_600ms_option_preserves_150ms_backward_jump_detection(make_controller):
+    c, _, clock = make_controller(clock_skew_ns=600_000_000)
+    clock.now_ns -= 200_000_000
+    assert not c._robot_ready()
+    assert c._navigation is None
+
+
+@pytest.mark.parametrize('value', [-1, 600_000_001, True, 0.6])
+def test_invalid_clock_skew_constructor_fails_before_worker(make_controller, value):
+    with pytest.raises(ValueError, match='clock_skew_ns'):
+        make_controller(clock_skew_ns=value)

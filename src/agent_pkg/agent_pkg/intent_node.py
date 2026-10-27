@@ -15,6 +15,7 @@ from agent_pkg.output.intent_result import IntentResultPublisher
 
 import rclpy
 from rclpy.node import Node
+from rcl_interfaces.msg import ParameterDescriptor
 from std_srvs.srv import Trigger
 
 
@@ -36,6 +37,11 @@ class IntentNode(Node):
         goal_validity = self.declare_parameter(
             'goal_validity_sec', GOAL_VALIDITY_SEC,
         ).value
+        clock_skew = self.declare_parameter(
+            'clock_skew_sec', 0.15, ParameterDescriptor(read_only=True),
+        ).value
+        if isinstance(clock_skew, bool) or not math.isfinite(clock_skew) or not 0 <= clock_skew <= 0.6:
+            raise ValueError('clock_skew_sec must be finite and between 0 and 0.6')
         for name, value in (
             ('state_freshness_sec', freshness),
             ('action_response_timeout_sec', response_timeout),
@@ -56,6 +62,7 @@ class IntentNode(Node):
             freshness_ns=int(freshness * NANOSECONDS),
             response_timeout=response_timeout,
             result_timeout=result_timeout,
+            clock_skew_ns=round(clock_skew * NANOSECONDS),
         )
         self.inputs = RosInput(self, self.controller)
         self._cancel_service = self.create_service(
@@ -68,6 +75,7 @@ class IntentNode(Node):
         self.get_logger().info(
             'Backend manages sessions; session_id is retained for tracing.'
         )
+        self.get_logger().info(f'Peer clock skew tolerance: {clock_skew:.3f}s')
 
     def _cancel_navigation(self, request, response):
         response.success, response.message = self.controller.request_cancel()

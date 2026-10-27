@@ -1,0 +1,21 @@
+"""Defaults shared by the intent model, ROS bridge, and evaluation CLI."""
+
+USER_REQUEST_TOPIC = '/guide/user_request'
+INTENT_RESULT_TOPIC = '/guide/intent_result'
+NAVIGATION_STATE_TOPIC = '/robot/navigation_state'
+NAVIGATE_ACTION = '/guide/navigate'
+
+MODEL_NAME = 'openai/gpt-oss-20b'
+MODEL_TIMEOUT_SEC = 10.0
+MODEL_MAX_RETRIES = 0
+STATE_FRESHNESS_SEC = 2.0
+ACTION_RESPONSE_TIMEOUT_SEC = 5.0
+ACTION_RESULT_TIMEOUT_SEC = 60.0
+GOAL_VALIDITY_SEC = 30.0
+POLL_INTERVAL_SEC = 0.05
+
+SCENE_TOPIC = '/vlm/scene'
+SUBTITLE_TOPIC = '/vr/subtitle'
+SUBTITLE_NAVIGATION_FRESHNESS_SEC = 2.0
+SUBTITLE_SCENE_FRESHNESS_SEC = 10.0
+SUBTITLE_MAX_TTL_SEC = 3.0

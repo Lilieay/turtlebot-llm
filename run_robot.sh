@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${1:-}" == --help || "${1:-}" == -h || $# -gt 1 ]]; then
     echo "Usage: bash $0 [current-robot-vm-ip]"
     echo 'Starts intent_node and subtitle_node. Ctrl+C stops both.'
+    echo 'Optional: TURTLEBOT_CLOCK_SKEW_SEC=0.6 (default 0.15).'
     [[ $# -le 1 ]]
     exit
 fi
@@ -30,7 +31,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Each ros2 CLI and its node share a process group for cleanup.
-setsid ros2 run agent_pkg intent_node &
+setsid ros2 run agent_pkg intent_node --ros-args \
+    -p "clock_skew_sec:=${TURTLEBOT_CLOCK_SKEW_SEC:-0.15}" &
 pids+=("$!")
 setsid ros2 run agent_pkg subtitle_node &
 pids+=("$!")

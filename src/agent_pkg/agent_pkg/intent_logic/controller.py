@@ -63,6 +63,8 @@ class IntentController:
         info(), warning(), and error(). Only complete() runs in the worker.
         All other calls and request-state changes belong to the executor.
         """
+        if type(clock_skew_ns) is not int or not 0 <= clock_skew_ns <= 600_000_000:
+            raise ValueError('clock_skew_ns must be an integer in 0..600000000')
         self._model = model
         self._navigation_action = navigation
         self._report_intent = report_intent
@@ -88,7 +90,8 @@ class IntentController:
 
     def _check_clock(self) -> bool:
         now = self._now_ns()
-        jumped = now < self._last_clock_ns - self._clock_skew_ns
+        # Peer-clock tolerance must not weaken local backward-jump detection.
+        jumped = now < self._last_clock_ns - 150_000_000
         self._last_clock_ns = now
         if jumped:
             self._navigation = None

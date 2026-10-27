@@ -344,6 +344,22 @@ python3 -c 'import time; print(time.time_ns())'
 
 อย่าเพิ่ม freshness หรือข้าม readiness เพื่อกลบอาการ ต้องตรวจ Action result, heartbeat และ Nav2 log ให้รู้จุดที่ค้างก่อน
 
+### เลือก clock skew tolerance ตอนเริ่ม node
+
+ค่าเริ่มต้นคือ 0.15 วินาที หากต้องการใช้ 0.6 วินาทีชั่วคราว ให้หยุดชุดเดิมเมื่อไม่มี Goal ค้าง แล้วเปิดแทนด้วยคำสั่งเดียว:
+
+```bash
+TURTLEBOT_CLOCK_SKEW_SEC=0.6 bash ./run_robot.sh
+```
+
+หากเปิด intent_node แยกเอง ให้เพิ่ม `--ros-args -p clock_skew_sec:=0.6` ในคำสั่งเดิม ห้ามเปิดซ้อนกับ `run_robot.sh` ตรวจจากอีก terminal ที่ source profile robot แล้ว:
+
+```bash
+ros2 param get /intent_node clock_skew_sec
+```
+
+ต้องได้ `0.6` พารามิเตอร์นี้เป็น read-only และรับค่า 0 ถึง 0.6 วินาที จึงต้อง restart เพื่อเปลี่ยนค่า ตัวเลือกนี้ยอมรับ timestamp จาก VM ที่นำหน้าเวลาของ LLM มากขึ้น ไม่ได้ซิงก์นาฬิกาหรือแก้ network latency การตรวจข้อมูลเก่า 2 วินาที, replay และ local clock ย้อนหลังเกิน 150 ms ยังทำงานตามเดิม เมื่อเวลาซิงก์นิ่งให้กลับค่า 0.15
+
 ### ตรวจการเชื่อม VM และกู้ผล Action ที่ค้าง
 
 หลัง build `agent_pkg` ใหม่และเริ่ม intent_node ใหม่ ค่า `action_result_timeout_sec` ต้องเป็น 210 วินาที (เผื่อ VM budget 180 วินาที) ใช้ terminal ตรวจระบบที่ source profile robot แล้ว:
@@ -353,7 +369,7 @@ ros2 param get /intent_node action_result_timeout_sec
 python3 tools/robot_vm_link_probe.py --samples 10
 ```
 
-Probe อ่าน `/robot/navigation_outcome` โดยไม่ส่ง Goal ฝั่ง VM ต้องรองรับ service นี้ ผล clock offset เป็นช่วงประมาณที่รวม round trip; หากคลาดเกิน 150 ms ให้ตรวจ time synchronization บน LLM, VM และ Pi สถานะหุ่นถูกตรวจทั้ง source stamp และอายุหลังรับด้วย monotonic clock
+Probe อ่าน `/robot/navigation_outcome` โดยไม่ส่ง Goal ฝั่ง VM ต้องรองรับ service นี้ ผล clock offset เป็นช่วงประมาณที่รวม round trip; หากคลาดเกิน tolerance ที่เลือก (ค่าเริ่มต้น 150 ms) ให้ตรวจ time synchronization บน LLM, VM และ Pi สถานะหุ่นถูกตรวจทั้ง source stamp และอายุหลังรับด้วย monotonic clock
 
 ขอยกเลิกเฉพาะงานที่ intent_node ตัวนี้ส่ง:
 
@@ -426,3 +442,49 @@ ros2 run vlm_pkg vlm_node --ros-args \
 ```
 
 เปิด VLM แยกจาก intent/subtitle เพื่อให้การนำทางและข้อความสถานะ Robot ทำงานต่อได้เมื่อไม่ได้ใช้คำบรรยายภาพ
+
+## รันผ่าน Tailscale
+
+ใช้ Tailscale ภายใน Ubuntu WSL ที่รัน ROS และปิด Tailscale ฝั่ง Windows ตามข้อจำกัดของ WSL VM ต้องอนุญาตให้เครื่อง LLM ติดต่อได้ทั้ง discovery และ DDS data ผ่าน Tailscale
+
+ก่อนเปลี่ยนจาก LAN ครั้งแรก รอให้ไม่มี Goal ค้างแล้วหยุด intent, subtitle และ Backend เดิม สคริปต์ไม่หยุด node ให้ และไม่ติดตั้ง Tailscale หรือเปลี่ยน firewall ให้
+
+### Terminal 1: Intent
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+bash ./run_tailscale.sh intent
+```
+
+### Terminal 2: Subtitle
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+bash ./run_tailscale.sh subtitle
+```
+
+### Terminal 3: Backend
+
+```bash
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-
+bash booth_web_controller/run_tailscale.sh
+```
+
+ทั้งสามสคริปต์ใช้ Discovery Server `100.127.193.83:11811`, domain 30 และไฟล์ `~/.config/tb3/ros_profile.xml` เดียวกัน สคริปต์ตรวจ Tailscale IP ของ WSL ที่ assign อยู่จริงและใช้ UDP เฉพาะ IP นี้ พร้อม datagram 1200 bytes Intent launcher ใช้ `clock_skew_sec=0.6` ชั่วคราว เปลี่ยนได้ด้วย `TURTLEBOT_CLOCK_SKEW_SEC=0.15 bash ./run_tailscale.sh intent` ค่าเริ่มต้นของ node เมื่อเปิดตรงยังเป็น 0.15
+
+ถ้า Discovery VM เปลี่ยน Tailscale IP ให้ส่ง IP ใหม่เป็น argument สุดท้ายของทั้งสามคำสั่ง หรือ export `TURTLEBOT_TAILSCALE_SERVER_IP` ค่าเดียวกันทุก terminal อย่าใช้ IP ของ Windows แทน VM
+
+### Terminal 4: ตรวจการเชื่อมต่อ
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+python3 tools/tailscale/robot_vm_link_probe.py \
+  --samples 10 --timeout 5 --warmup-sec 2 \
+  --output /tmp/llm_vm_tailscale_link.json
+ros2 param get /intent_node clock_skew_sec --no-daemon --spin-time 10
+```
+
+ห้าม source `setup_demo_auto_ip.sh` ทับหลัง setup Tailscale และห้ามใช้ `run_robot.sh` สำหรับชุด Tailscale เพราะเป็นสคริปต์ LAN เมื่อต้องการกลับ LAN ให้หยุดชุด Tailscale เมื่อไม่มี Goal ค้าง แล้วเปิด terminal ใหม่ด้วยคำสั่ง LAN เดิม
+
+สคริปต์สร้าง `~/.config/tb3/network.json` กับ `ros_profile.xml` และสำรองไฟล์ก่อนเปลี่ยนด้วย suffix `.before-network-*` หาก IP/profile เปลี่ยนขณะ node ยังรัน สคริปต์ปฏิเสธการเปลี่ยนและให้หยุดชุดเดิมก่อน การเปลี่ยน Wi-Fi มักไม่เปลี่ยน Tailscale IP แต่ไม่ได้รับประกันว่า ROS session จะไม่หลุด
