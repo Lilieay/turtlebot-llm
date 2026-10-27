@@ -65,6 +65,7 @@ def robot_ready(
     freshness_ns: int,
     after_ns: int = 0,
     policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
+    clock_skew_ns: int = 0,
 ) -> bool:
     """Only a fresh, coherent state accepted by policy permits dispatch."""
     return (
@@ -73,7 +74,7 @@ def robot_ready(
             state.stamp_ns > after_ns
             or not policy.requires_state_after_terminal(state.phase)
         )
-        and 0 <= now_ns - state.stamp_ns <= freshness_ns
+        and -clock_skew_ns <= now_ns - state.stamp_ns <= freshness_ns
         and policy.permits(state)
         and state.error_code == 0
     )

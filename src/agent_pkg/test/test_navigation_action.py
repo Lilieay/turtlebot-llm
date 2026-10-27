@@ -24,7 +24,10 @@ def action(monkeypatch):
     clock.now.return_value.nanoseconds = 1_234_567_890
     node = SimpleNamespace(get_clock=lambda: clock)
     action = navigation_action.NavigationAction(node, 30.0)
-    factory.assert_called_once_with(node, GuideToDestination, '/guide/navigate')
+    assert factory.call_count == 1
+    assert factory.call_args.args == (node, GuideToDestination, '/guide/navigate')
+    assert all(factory.call_args.kwargs[key].depth == 64 for key in (
+        'goal_service_qos_profile', 'result_service_qos_profile', 'cancel_service_qos_profile'))
     return action, client
 
 
@@ -146,3 +149,33 @@ def test_send_failure_propagates_without_retry(action):
         adapter.send(Request('id', 's', 'จุด A'), Destination.A)
     assert raised.value is error
     client.send_goal_async.assert_called_once()
+
+
+
+def test_cancel_before_acceptance_is_forwarded_once_handle_arrives(action):
+    adapter, _ = action
+    adapter.send(Request('id', 'session', 'A'), Destination.A)
+    assert adapter.request_cancel() is None
+    handle = SimpleNamespace(accepted=True, get_result_async=Mock(return_value=Future()), cancel_goal_async=Mock())
+    adapter.receive_goal(completed(handle))
+    handle.cancel_goal_async.assert_called_once_with()
+
+
+def test_cancel_after_acceptance_targets_owned_handle(action):
+    adapter, _ = action
+    handle = SimpleNamespace(accepted=True, get_result_async=Mock(return_value=Future()), cancel_goal_async=Mock())
+    adapter.receive_goal(completed(handle))
+    assert adapter.request_cancel() is handle.cancel_goal_async.return_value
+    handle.cancel_goal_async.assert_called_once_with()
+
+
+def test_recovery_rejects_other_id_or_active_motion(action):
+    import json
+    adapter, _ = action
+    def snapshot(active, request_id):
+        return completed(SimpleNamespace(success=True, message=json.dumps({
+            'active_request_id': active,
+            'outcomes': [{'request_id': request_id, 'status': 6, 'error_code': 20}]})))
+    assert adapter.decode_outcome(snapshot('', 'different'), 'owned') is None
+    assert adapter.decode_outcome(snapshot('owned', 'owned'), 'owned') is None
+    assert adapter.decode_outcome(snapshot('', 'owned'), 'owned').terminal

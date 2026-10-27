@@ -5,6 +5,7 @@ from agent_pkg.intent_logic.policy import (
     Request, RobotState, timestamp_ns,
 )
 from ai_interfaces.msg import NavigationState, UserRequest
+from rclpy.qos import QoSProfile
 
 
 class RosInput:
@@ -19,7 +20,8 @@ class RosInput:
         )
         self._state_subscription = node.create_subscription(
             NavigationState, NAVIGATION_STATE_TOPIC,
-            self.receive_navigation_state, 10,
+            self.receive_navigation_state,
+            QoSProfile(depth=1),
         )
 
     def receive_navigation_state(self, msg):

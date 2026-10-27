@@ -49,6 +49,7 @@ class IntentController:
         freshness_ns: int, response_timeout: float, result_timeout: float,
         dispatch_policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
         monotonic: Callable[[], float] = time.monotonic,
+        clock_skew_ns: int = 150_000_000,
     ) -> None:
         """
         Receive collaborators and positive, finite timing configuration.
@@ -78,25 +79,60 @@ class IntentController:
         self._navigation: RobotState | None = None
         self._ready_after_ns = 0
         self._closed = False
+        self._clock_skew_ns = clock_skew_ns
+        self._last_clock_ns = self._now_ns()
+        self._state_received_at = -math.inf
+        self._cancel_requested = False
+        self._recovery_future = None
+        self._recovery_deadline = 0.0
+
+    def _check_clock(self) -> bool:
+        now = self._now_ns()
+        jumped = now < self._last_clock_ns - self._clock_skew_ns
+        self._last_clock_ns = now
+        if jumped:
+            self._navigation = None
+            self._state_received_at = -math.inf
+            self._ready_after_ns = 0
+            self._logger.warning('ROS clock moved backward; waiting for fresh Robot state')
+        return not jumped
 
     def receive_navigation_state(self, state: RobotState) -> None:
-        """Retain only advancing, nonfuture source timestamps."""
-        if state.stamp_ns <= 0 or state.stamp_ns > self._now_ns():
+        """Accept bounded skew; replay never refreshes receive freshness."""
+        if not self._check_clock():
+            return
+        age = self._now_ns() - state.stamp_ns
+        if state.stamp_ns <= 0 or not -self._clock_skew_ns <= age <= self._freshness_ns:
+            return
+        if (self._navigation is not None
+                and self._navigation.stamp_ns > self._now_ns() + self._clock_skew_ns):
+            self._navigation = state
+            self._state_received_at = -math.inf
+            self._ready_after_ns = state.stamp_ns
             return
         if self._navigation is not None and state.stamp_ns <= self._navigation.stamp_ns:
             return
         self._navigation = state
+        self._state_received_at = self._monotonic()
 
     def _robot_ready(self) -> bool:
+        if not self._check_clock() or self._monotonic() - self._state_received_at > self._freshness_ns / 1e9:
+            return False
         return robot_ready(
             self._navigation, self._now_ns(), self._freshness_ns,
             self._ready_after_ns,
             self._dispatch_policy,
+            self._clock_skew_ns,
         )
 
     def receive_request(self, request: Request) -> None:
         """Reserve one inference worker independently of Robot readiness."""
         if self._closed:
+            return
+        self._check_clock()
+        if isinstance(request.text, str) and request.text.strip().lower() in {'หยุด', 'หยุดก่อน', 'หยุดหุ่น', 'stop', 'cancel', 'ยกเลิก'}:
+            ok, message = self.request_cancel()
+            self._report(request, Failed('navigation_cancel_requested' if ok else 'navigation_cancel_unavailable', message=message))
             return
         if self._active is not None:
             active = self._active
@@ -129,7 +165,8 @@ class IntentController:
         state = self._navigation
         return (
             state is not None
-            and 0 <= self._now_ns() - state.stamp_ns <= self._freshness_ns
+            and -self._clock_skew_ns <= self._now_ns() - state.stamp_ns <= self._freshness_ns
+            and self._monotonic() - self._state_received_at <= self._freshness_ns / 1e9
             and state.phase in ('NAVIGATING', 'RETURNING_HOME')
         )
 
@@ -139,8 +176,68 @@ class IntentController:
 
     def _release(self, *, require_new_readiness: bool = False) -> None:
         if require_new_readiness:
-            self._ready_after_ns = self._now_ns()
+            self._ready_after_ns = max(self._now_ns(), self._navigation.stamp_ns if self._navigation else 0)
         self._active = None
+        self._cancel_requested = False
+        self._recovery_future = None
+
+    def request_cancel(self) -> tuple[bool, str]:
+        """Cancel this client's request; terminal confirmation is still required."""
+        if self._active is None:
+            return False, 'No owned navigation request to cancel'
+        self._cancel_requested = True
+        if self._active.phase is Phase.THINKING:
+            return True, 'Dispatch suppressed; waiting for model worker to finish'
+        cancel = getattr(self._navigation_action, 'request_cancel', None)
+        if cancel is None:
+            return False, 'Navigation transport has no cancel operation'
+        try:
+            cancel()
+            return True, 'Cancellation requested; waiting for Action terminal result'
+        except Exception as exc:
+            self._uncertain(f'Cancellation transport failed ({type(exc).__name__})')
+            return False, 'Cancellation unconfirmed; inspect Robot before recovery'
+
+    def recover(self) -> tuple[bool, str]:
+        """Release only a known terminal outcome, never READY alone."""
+        self.poll()
+        if self._active is None:
+            return True, 'No unresolved Action; fresh readiness is still required'
+        if self._active.phase is not Phase.UNCERTAIN:
+            return False, 'Action is still in progress; cancel it and await terminal confirmation'
+        if self._recovery_future is not None:
+            return False, 'Outcome query pending; do not resend'
+        try:
+            self._recovery_future = self._navigation_action.lookup_outcome()
+            self._recovery_deadline = self._monotonic() + 5.0
+            return False, 'Outcome query started; call recovery again after response'
+        except Exception as exc:
+            self._logger.warning(f'Outcome query unavailable ({type(exc).__name__})')
+            return False, 'Outcome unresolved; inspect Robot, no automatic retry'
+
+    def _poll_recovery(self, active):
+        future = self._recovery_future
+        if future is None:
+            return False
+        if not future.done():
+            if self._monotonic() > self._recovery_deadline:
+                self._recovery_future = None
+                discard = getattr(self._navigation_action, 'discard_outcome', None)
+                if discard is not None:
+                    discard(future)
+                else:
+                    future.cancel()
+            return False
+        self._recovery_future = None
+        try:
+            outcome = self._navigation_action.decode_outcome(future, active.request.request_id)
+            if outcome is not None and outcome.terminal:
+                self._logger.info(f'Recovered terminal Action status={outcome.status} error_code={outcome.error_code}')
+                self._release(require_new_readiness=True)
+                return True
+        except Exception as exc:
+            self._logger.warning(f'Outcome query failed ({type(exc).__name__})')
+        return False
 
     def _uncertain(self, message: str) -> None:
         active = self._active
@@ -161,6 +258,9 @@ class IntentController:
         """Advance one completed future before checking its stage watchdog."""
         active = self._active
         if active is None or self._closed:
+            return
+        self._check_clock()
+        if self._poll_recovery(active):
             return
         if active.inference is not None:
             if active.inference.done():
@@ -188,6 +288,10 @@ class IntentController:
             self._release()
             return
         self._logger.info(f'Intent outcome: {decision}')
+        if self._cancel_requested:
+            self._report(active.request, Failed('navigation_canceled_before_dispatch', message='ยกเลิกคำสั่งก่อนเริ่มนำทางแล้วครับ'))
+            self._release()
+            return
         if not isinstance(decision, Navigate):
             self._report(active.request, decision)
             self._release()
@@ -208,8 +312,9 @@ class IntentController:
             return
         state = self._navigation
         if (
-            state is None or state.stamp_ns > self._now_ns()
+            state is None or state.stamp_ns > self._now_ns() + self._clock_skew_ns
             or self._now_ns() - state.stamp_ns > self._freshness_ns
+            or self._monotonic() - self._state_received_at > self._freshness_ns / 1e9
         ):
             self._report_failure(active.request, 'robot_state_unknown')
             self._release()

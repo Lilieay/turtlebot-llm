@@ -239,7 +239,7 @@ def test_robot_busy_request_reaches_subtitle_through_real_ros_path(monkeypatch):
         state_publisher.publish(state)
         spin_until(executor, lambda: (
             intent.controller._navigation is not None
-            and any('กำลังนำทางไปจุด A' in caption.text for caption in captions)
+            and any('กำลังพาไปจุด A' in caption.text for caption in captions)
         ))
 
         request = UserRequest()

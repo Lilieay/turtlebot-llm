@@ -815,3 +815,95 @@ def test_close_drains_worker_before_model_close_and_rejects_more_work(make_contr
     controller.receive_request(user_request('after-close'))
     assert len(model.calls) == 1
     assert model.closed == 1
+
+
+
+def test_small_future_clock_skew_is_accepted_but_large_skew_is_not(make_controller):
+    c, nav, clock = make_controller(ready_state=False)
+    publish_ready(c, clock.now_ns + 100_000_000)
+    assert c._robot_ready()
+    publish_ready(c, clock.now_ns + 1_000_000_000)
+    assert c._navigation.stamp_ns == clock.now_ns + 100_000_000
+
+
+def test_monotonic_receipt_age_blocks_frozen_clock_and_replay(make_controller):
+    c, nav, clock = make_controller()
+    clock.elapsed += 3
+    publish_ready(c, clock.now_ns)
+    assert not c._robot_ready()
+    c.receive_request(user_request())
+    finish_inference(c)
+    assert nav.sent == []
+
+
+def test_backward_clock_invalidates_old_ready_and_accepts_new_epoch(make_controller):
+    c, nav, clock = make_controller()
+    clock.now_ns -= 5_000_000_000
+    assert not c._robot_ready()
+    assert c._navigation is None
+    publish_ready(c, clock.now_ns)
+    assert c._robot_ready()
+
+
+def test_stop_during_thinking_never_dispatches_to_robot(make_controller):
+    model = FakeModel(gate=Event())
+    c, nav, clock = make_controller(model)
+    c.receive_request(user_request())
+    assert c.request_cancel()[0]
+    model.gate.set()
+    finish_inference(c)
+    assert nav.sent == []
+    assert c._active is None
+
+
+def test_stop_during_sending_requests_cancel_without_releasing_reservation(make_controller):
+    c, nav, clock = make_controller()
+    nav.request_cancel = lambda: None
+    c.receive_request(user_request())
+    finish_inference(c)
+    c.receive_request(user_request('stop-1', text='หยุด'))
+    assert c._cancel_requested
+    assert c._active is not None
+    assert len(nav.sent) == 1
+
+
+def test_recovery_requires_matching_terminal_outcome_not_ready_alone(make_controller):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    clock.elapsed += 6
+    c.poll()
+    assert c._active.phase is Phase.UNCERTAIN
+    publish_ready(c, clock.now_ns + 1)
+    assert c._active is not None
+    lookup = Future()
+    nav.lookup_outcome = lambda: lookup
+    nav.decode_outcome = lambda future, request_id: future.result()
+    assert not c.recover()[0]
+    lookup.set_result(None)
+    c.poll()
+    assert c._active is not None
+    lookup = Future()
+    assert not c.recover()[0]
+    lookup.set_result(SimpleNamespace(terminal=True, status=6, error_code=20))
+    c.poll()
+    assert c._active is None
+    assert not c._robot_ready()  # must receive another advancing heartbeat
+    clock.now_ns += 2
+    publish_ready(c, clock.now_ns)
+    assert c._robot_ready()
+
+
+def test_recovery_query_timeout_does_not_release_or_retry_goal(make_controller):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    clock.elapsed += 6
+    c.poll()
+    nav.lookup_outcome = lambda: Future()
+    assert not c.recover()[0]
+    clock.elapsed += 6
+    c.poll()
+    assert c._recovery_future is None
+    assert c._active.phase is Phase.UNCERTAIN
+    assert len(nav.sent) == 1

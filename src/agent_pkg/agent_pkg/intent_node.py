@@ -15,6 +15,7 @@ from agent_pkg.output.intent_result import IntentResultPublisher
 
 import rclpy
 from rclpy.node import Node
+from std_srvs.srv import Trigger
 
 
 class IntentNode(Node):
@@ -57,12 +58,24 @@ class IntentNode(Node):
             result_timeout=result_timeout,
         )
         self.inputs = RosInput(self, self.controller)
+        self._cancel_service = self.create_service(
+            Trigger, '/guide/cancel_navigation', self._cancel_navigation)
+        self._recover_service = self.create_service(
+            Trigger, '/guide/recover_navigation', self._recover_navigation)
         self._timer = self.create_timer(
             POLL_INTERVAL_SEC, self.controller.poll,
         )
         self.get_logger().info(
             'Backend manages sessions; session_id is retained for tracing.'
         )
+
+    def _cancel_navigation(self, request, response):
+        response.success, response.message = self.controller.request_cancel()
+        return response
+
+    def _recover_navigation(self, request, response):
+        response.success, response.message = self.controller.recover()
+        return response
 
     def close(self):
         """Stop polling, drain the controller, then close the Action client."""

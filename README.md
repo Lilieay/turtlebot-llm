@@ -344,6 +344,35 @@ python3 -c 'import time; print(time.time_ns())'
 
 อย่าเพิ่ม freshness หรือข้าม readiness เพื่อกลบอาการ ต้องตรวจ Action result, heartbeat และ Nav2 log ให้รู้จุดที่ค้างก่อน
 
+### ตรวจการเชื่อม VM และกู้ผล Action ที่ค้าง
+
+หลัง build `agent_pkg` ใหม่และเริ่ม intent_node ใหม่ ค่า `action_result_timeout_sec` ต้องเป็น 210 วินาที (เผื่อ VM budget 180 วินาที) ใช้ terminal ตรวจระบบที่ source profile robot แล้ว:
+
+```bash
+ros2 param get /intent_node action_result_timeout_sec
+python3 tools/robot_vm_link_probe.py --samples 10
+```
+
+Probe อ่าน `/robot/navigation_outcome` โดยไม่ส่ง Goal ฝั่ง VM ต้องรองรับ service นี้ ผล clock offset เป็นช่วงประมาณที่รวม round trip; หากคลาดเกิน 150 ms ให้ตรวจ time synchronization บน LLM, VM และ Pi สถานะหุ่นถูกตรวจทั้ง source stamp และอายุหลังรับด้วย monotonic clock
+
+ขอยกเลิกเฉพาะงานที่ intent_node ตัวนี้ส่ง:
+
+```bash
+ros2 service call /guide/cancel_navigation std_srvs/srv/Trigger '{}'
+```
+
+ข้อความตรงตัว `หยุด`, `หยุดก่อน`, `หยุดหุ่น`, `stop`, `cancel`, `ยกเลิก` ข้าม inference และขอยกเลิกเช่นกัน ต้องรอ terminal result ยืนยัน การส่งคำขอยกเลิกไม่ได้ยืนยันว่าหุ่นหยุดแล้ว และไม่ใช่ hardware emergency stop
+
+หาก controller เป็น UNCERTAIN เพราะผล Action หาย ให้สอบถามผลเดิม:
+
+```bash
+ros2 service call /guide/recover_navigation std_srvs/srv/Trigger '{}'
+# รอ query ตอบ แล้วเรียกซ้ำเพื่ออ่านสถานะการกู้ผล
+ros2 service call /guide/recover_navigation std_srvs/srv/Trigger '{}'
+```
+
+ครั้งแรกอาจตอบ `success=false` เพราะเริ่ม query แล้ว ระบบปลดงานเฉพาะเมื่อพบ terminal outcome ที่ request ID ตรงและ VM ไม่มี active navigation จากนั้นต้องรอ readiness ใหม่ ไม่มีการ resend Goal อัตโนมัติ และ READY อย่างเดียวไม่ปลด UNCERTAIN หากไม่มีหลักฐาน terminal ให้ตรวจ Bridge และ Nav2 ก่อน
+
 ### ทดสอบ Action ตรงเพื่อแยกปัญหาจาก frontend และ intent
 
 หลัง source profile robot แล้ว ตรวจ Action server:
