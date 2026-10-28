@@ -9,6 +9,7 @@ ai_interfaces/
 ├── msg/
 │   ├── UserRequest.msg
 │   ├── IntentResult.msg
+│   ├── IntentDispatch.msg
 │   ├── NavigationState.msg
 │   ├── SceneObservation.msg
 │   └── Subtitle.msg
@@ -22,6 +23,7 @@ ai_interfaces/
 | --- | --- | --- |
 | `UserRequest.msg` | Backend → `intent_node` | `/guide/user_request` |
 | `IntentResult.msg` | `intent_node` → ROS subscribers | `/guide/intent_result` |
+| `IntentDispatch.msg` | `intent_node` → Backend Staff inspection | `/guide/intent_dispatch` |
 | `NavigationState.msg` | Robot → `intent_node`, `subtitle_node` | `/robot/navigation_state` |
 | `SceneObservation.msg` | VLM → `subtitle_node` | `/vlm/scene` |
 | `Subtitle.msg` | `subtitle_node` → VR หรือ adapter | `/vr/subtitle` |
@@ -58,6 +60,22 @@ error_code: ""
 ```
 
 ค่า `status` คือ `1` สำหรับ `NAVIGATE`, `2` สำหรับ `CLARIFY`, `3` สำหรับ `UNSUPPORTED` และ `4` สำหรับ `FAILED` ดูชื่อค่าพร้อมชนิดข้อมูลได้ด้วย `ros2 interface show ai_interfaces/msg/IntentResult`
+
+### IntentDispatch.msg
+
+ข้อมูลตรวจการส่ง Action จาก Intent เท่านั้น ใช้ `request_id` และ `session_id` เดียวกับคำขอ ค่า `SENT=1` หมายถึงการเรียกส่ง Action คืน future แล้ว ไม่ยืนยันการตอบรับหรือการเคลื่อนที่ ค่า `UNKNOWN=2` หมายถึงเกิด exception ระหว่างส่ง ซึ่งอาจส่งถึง Robot แล้ว
+
+ข้อความนี้ใช้ Reliable, Volatile, Depth 10 และส่งหนึ่งครั้งหลังเรียกส่ง Action คำขอที่จบก่อนส่ง Action ไม่มีข้อความนี้ Backend ใช้ผล `CLARIFY`, `UNSUPPORTED` หรือ `FAILED` แสดงว่าไม่ได้ส่ง หากมี `NAVIGATE` แต่ไม่มีข้อมูลตรวจการส่ง ให้แสดงว่ายังไม่ได้รับข้อมูลยืนยัน
+
+```yaml
+stamp: {sec: 1792034402, nanosec: 0}
+request_id: req-001
+session_id: s01
+destination_id: B
+status: 1
+```
+
+Build `ai_interfaces` และ `agent_pkg` บนเครื่อง Backend/LLM ก่อนเปิด Intent และ Backend รุ่นนี้ Message เดิมและ `GuideToDestination.action` ไม่เปลี่ยน
 
 ### NavigationState.msg
 

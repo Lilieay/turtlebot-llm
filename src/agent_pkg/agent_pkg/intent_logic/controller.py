@@ -9,6 +9,7 @@ import math
 import time
 
 from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
+from agent_pkg.catalog.destinations import Destination
 from agent_pkg.intent_logic.interpreter import (
     Decision, Failed, Navigate, interpret,
 )
@@ -50,6 +51,7 @@ class IntentController:
         dispatch_policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
         monotonic: Callable[[], float] = time.monotonic,
         clock_skew_ns: int = 150_000_000,
+        report_dispatch: Callable[[Request, Destination, str], None] | None = None,
     ) -> None:
         """
         Receive collaborators and positive, finite timing configuration.
@@ -68,6 +70,7 @@ class IntentController:
         self._model = model
         self._navigation_action = navigation
         self._report_intent = report_intent
+        self._report_dispatch = report_dispatch
         self._now_ns = now_ns
         self._logger = logger
         self._freshness_ns = freshness_ns
@@ -342,6 +345,17 @@ class IntentController:
             self._uncertain(
                 f'Goal send failed with unknown acceptance ({type(exc).__name__})',
             )
+            self._report_action_dispatch(active.request, decision.destination, 'unknown')
+        else:
+            self._report_action_dispatch(active.request, decision.destination, 'sent')
+
+    def _report_action_dispatch(self, request, destination, status):
+        if self._report_dispatch is None:
+            return
+        try:
+            self._report_dispatch(request, destination, status)
+        except Exception as exc:
+            self._logger.error(f'Intent dispatch publish failed ({type(exc).__name__})')
 
     def _finish_goal_response(self, active: ActiveRequest) -> None:
         future, active.goal_future = active.goal_future, None

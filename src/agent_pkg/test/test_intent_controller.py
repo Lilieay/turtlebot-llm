@@ -85,6 +85,7 @@ def make_controller():
         model = model or FakeModel()
         navigation = FakeNavigation()
         reported = []
+        dispatches = []
 
         def report(request, decision):
             reported.append((request, decision))
@@ -93,6 +94,7 @@ def make_controller():
         controller = IntentController(
             model=model, navigation=navigation, now_ns=lambda: clock.now_ns,
             report_intent=report,
+            report_dispatch=lambda *event: dispatches.append(event),
             logger=FakeLogger(), freshness_ns=2_000_000_000,
             response_timeout=5.0, result_timeout=60.0,
             dispatch_policy=dispatch_policy or DispatchPolicy(),
@@ -103,6 +105,7 @@ def make_controller():
         if ready_state:
             publish_ready(controller, clock.now_ns)
         controller.reported = reported
+        controller.dispatches = dispatches
         return controller, navigation, clock
 
     yield make
@@ -127,6 +130,52 @@ def user_request(
 def finish_inference(controller):
     controller._active.inference.result(timeout=2)
     controller.poll()
+
+
+def test_dispatch_evidence_follows_send_without_waiting_for_acceptance(make_controller):
+    controller, navigation, _ = make_controller()
+    request = user_request()
+    controller.receive_request(request)
+    assert controller.dispatches == []
+    finish_inference(controller)
+    assert not navigation.goal_future.done()
+    assert controller.dispatches == [(request, navigation.sent[0][1], 'sent')]
+    controller.poll()
+    assert len(controller.dispatches) == 1
+
+
+def test_send_exception_reports_unknown_without_retry(make_controller):
+    controller, navigation, _ = make_controller()
+    navigation.send_error = OSError('transport unavailable')
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller.dispatches[0][2] == 'unknown'
+    controller.poll()
+    assert len(navigation.sent) == 1
+    assert controller._active.phase is Phase.UNCERTAIN
+
+
+@pytest.mark.parametrize('response,ready', [
+    ('{"kind":"navigate","destination":"A"}', False),
+    ('{"kind":"clarify","question":"ไปที่ไหนครับ"}', True),
+    ('{"kind":"unsupported","explanation":"สวัสดีครับ"}', True),
+])
+def test_no_dispatch_evidence_when_action_not_sent(make_controller, response, ready):
+    controller, navigation, _ = make_controller(FakeModel(response), ready_state=ready)
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert navigation.sent == []
+    assert controller.dispatches == []
+
+
+def test_dispatch_reporting_failure_does_not_change_action_lifecycle(make_controller):
+    controller, navigation, _ = make_controller()
+    controller._report_dispatch = lambda *_: (_ for _ in ()).throw(OSError('offline'))
+    controller.receive_request(user_request())
+    finish_inference(controller)
+    assert controller._active.phase is Phase.SENDING
+    assert controller._active.goal_future is navigation.goal_future
+    assert len(navigation.sent) == 1
 
 
 def test_repeated_clarification_id_is_interpreted_each_time(make_controller):

@@ -12,6 +12,7 @@ from agent_pkg.input.ros_input import RosInput
 from agent_pkg.intent_logic.controller import IntentController
 from agent_pkg.intent_logic.policy import NANOSECONDS
 from agent_pkg.output.intent_result import IntentResultPublisher
+from agent_pkg.output.intent_dispatch import IntentDispatchPublisher
 
 import rclpy
 from rclpy.node import Node
@@ -53,10 +54,12 @@ class IntentNode(Node):
         self._closed = False
         self.navigation = NavigationAction(self, goal_validity)
         self.intent_results = IntentResultPublisher(self)
+        self.intent_dispatches = IntentDispatchPublisher(self)
         self.controller = IntentController(
             model=model if model is not None else GroqIntentModel(),
             navigation=self.navigation,
             report_intent=self.intent_results.publish,
+            report_dispatch=self.intent_dispatches.publish,
             now_ns=lambda: self.get_clock().now().nanoseconds,
             logger=self.get_logger(),
             freshness_ns=int(freshness * NANOSECONDS),

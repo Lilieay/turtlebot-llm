@@ -44,6 +44,22 @@ colcon --log-base log-colcon build --build-base build-colcon \
 
 ใช้ `.env` เดิม โดย intent ใช้ `GROQ_API_KEY` และ subtitle ใช้ `GROQ_SUBTITLE_API_KEY` แยกกัน ไม่ต้อง rebuild ฝั่งหุ่น เพราะ interfaces ไม่เปลี่ยน หลัง build เปิด subtitle ใหม่เพื่อโหลดโค้ดล่าสุด เครื่องใหม่ให้ติดตั้งและ build interfaces ตามหัวข้อติดตั้งด้านล่างก่อน
 
+### ข้อมูลตรวจการส่ง Action สำหรับ Staff
+
+Intent ส่ง `ai_interfaces/msg/IntentDispatch` บน `/guide/intent_dispatch` หลังเรียกส่ง Action หน้า Staff ของ Backend รุ่นที่รองรับจะแสดงว่าส่งแล้วหรือยังยืนยันไม่ได้ โดยไม่ต้องรอหุ่นเดิน ดู contract ใน [ai_interfaces](src/ai_interfaces/README.md#intentdispatchmsg)
+
+หลังอัปเดตส่วนนี้ ให้ build `ai_interfaces` และ `agent_pkg` หนึ่งครั้งบนเครื่อง Backend/LLM:
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source /opt/ros/jazzy/setup.bash
+source .venv/bin/activate
+colcon --log-base log-colcon build --build-base build-colcon \
+  --install-base install-colcon --packages-select ai_interfaces agent_pkg
+```
+
+เปิด Intent และ Backend ใหม่ด้วยคำสั่งเดิม Action และ message เดิมของ Robot กับ VR ไม่เปลี่ยน
+
 ### Terminal 1: Intent
 
 ```bash
