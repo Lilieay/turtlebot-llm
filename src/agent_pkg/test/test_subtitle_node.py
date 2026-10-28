@@ -158,6 +158,22 @@ def test_actual_messages_select_one_caption_and_clear(ros_subtitles):
     assert len(captions) == 6
 
 
+def test_robot_clock_skew_navigation_and_arrival_reach_ros_subscriber(ros_subtitles):
+    executor, bridge, sender, captions, _, _ = ros_subtitles
+    for phase, expected in [('NAVIGATING', 'กำลังพาไปจุด Bครับ'),
+                            ('ARRIVED', 'ถึงจุด Bแล้วครับ')]:
+        message = NavigationState()
+        source = sender.get_clock().now().nanoseconds + 342_000_000
+        message.stamp.sec, message.stamp.nanosec = divmod(source, NANOSECONDS)
+        message.phase, message.destination_id, message.request_id = phase, 'B', 'skew-trip'
+        before = len(captions)
+        sender._navigation_publisher.publish(message)
+        spin_until(executor, lambda: len(captions) > before)
+        assert captions[-1].text == expected
+        assert 0 < timestamp_ns(captions[-1].ttl) <= 300_000_000
+        assert timestamp_ns(captions[-1].stamp) < source
+
+
 def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles):
     executor, bridge, sender, captions, states, scenes = ros_subtitles
     baseline = len(captions)
@@ -252,6 +268,19 @@ def test_subtitle_parameters_reject_nonpositive_nonfinite_and_wrong_types(name, 
     try:
         with pytest.raises((ValueError, InvalidParameterTypeException)):
             SubtitleNode(context=context, parameter_overrides=[Parameter(name, value=value)])
+    finally:
+        context.shutdown()
+
+
+@pytest.mark.parametrize('value', [-1.0, float('inf'), float('nan'), True, 'invalid'])
+def test_navigation_clock_skew_rejects_invalid_parameter(value):
+    context = Context()
+    rclpy.init(context=context)
+    try:
+        with pytest.raises((ValueError, InvalidParameterTypeException)):
+            SubtitleNode(context=context, parameter_overrides=[
+                Parameter('subtitle_navigation_clock_skew_sec', value=value),
+            ])
     finally:
         context.shutdown()
 

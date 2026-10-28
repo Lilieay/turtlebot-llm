@@ -5,7 +5,7 @@ import re
 
 from agent_pkg.catalog.settings import (
     INTENT_RESULT_TOPIC, NAVIGATION_STATE_TOPIC, POLL_INTERVAL_SEC, SCENE_TOPIC,
-    SUBTITLE_MAX_TTL_SEC, SUBTITLE_NAVIGATION_FRESHNESS_SEC,
+    SUBTITLE_MAX_TTL_SEC, SUBTITLE_NAVIGATION_CLOCK_SKEW_SEC, SUBTITLE_NAVIGATION_FRESHNESS_SEC,
     SUBTITLE_SCENE_FRESHNESS_SEC, SUBTITLE_TOPIC, USER_REQUEST_TOPIC,
 )
 from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
@@ -83,10 +83,18 @@ class SubtitleNode(Node):
                 raise ValueError(f'{name} must be finite and positive')
             durations[name] = int(value * NANOSECONDS)
         self._notice_freshness_ns = durations['subtitle_max_ttl_sec']
+        skew = self.declare_parameter(
+            'subtitle_navigation_clock_skew_sec', SUBTITLE_NAVIGATION_CLOCK_SKEW_SEC,
+        ).value
+        if (isinstance(skew, bool) or not isinstance(skew, (int, float))
+                or not math.isfinite(skew) or skew < 0
+                or not math.isfinite(skew * NANOSECONDS)):
+            raise ValueError('subtitle_navigation_clock_skew_sec must be finite and nonnegative')
         return SubtitleComposer(
             navigation_freshness_ns=durations['subtitle_navigation_freshness_sec'],
             scene_freshness_ns=durations['subtitle_scene_freshness_sec'],
             max_ttl_ns=durations['subtitle_max_ttl_sec'],
+            navigation_clock_skew_ns=int(skew * NANOSECONDS),
         )
 
     def _on_navigation(self, message):

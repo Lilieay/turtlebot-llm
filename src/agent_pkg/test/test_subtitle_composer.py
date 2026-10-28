@@ -16,6 +16,59 @@ def composer():
     )
 
 
+@pytest.mark.parametrize('phase', ['NAVIGATING', 'ARRIVED', 'FAILED'])
+def test_bounded_robot_clock_skew_emits_immediate_caption_with_local_ttl(phase):
+    ns = 1_000_000_000
+    now = 100 * ns
+    c = SubtitleComposer(navigation_freshness_ns=2 * ns, scene_freshness_ns=10 * ns,
+                         max_ttl_ns=ns, navigation_clock_skew_ns=600_000_000)
+    value = NavigationSnapshot(now + 342_000_000, phase, 'B', 'trip')
+    caption = c.update_navigation(value, now_ns=now)
+    assert caption is not None and caption.text
+    assert caption.stamp_ns == now
+    assert caption.ttl_ns == ns
+    assert c.tick(now_ns=now + ns).text == ''
+
+
+def test_clock_skew_keeps_source_order_and_rejects_unbounded_future():
+    c = SubtitleComposer(navigation_freshness_ns=100, scene_freshness_ns=500,
+                         max_ttl_ns=100, navigation_clock_skew_ns=60)
+    assert c.update_navigation(NavigationSnapshot(1060, 'NAVIGATING', 'B', 'trip'),
+                               now_ns=1000).text
+    assert c.update_navigation(NavigationSnapshot(1050, 'ARRIVED', 'B', 'trip'),
+                               now_ns=1001) is None
+    assert c.update_navigation(NavigationSnapshot(1062, 'FAILED', 'B', 'trip'),
+                               now_ns=1001) is None
+    assert c.update_navigation(NavigationSnapshot(1061, 'ARRIVED', 'B', 'trip'),
+                               now_ns=1001).text == 'ถึงจุด Bแล้วครับ'
+
+
+def test_robot_clock_tolerance_does_not_accept_future_dialogue_or_scene():
+    c = SubtitleComposer(navigation_freshness_ns=100, scene_freshness_ns=500,
+                         max_ttl_ns=100, navigation_clock_skew_ns=60)
+    assert c.update_notice(RequestNotice(1001, 'r', 'future dialogue'), now_ns=1000) is None
+    assert c.update_scene(SceneSnapshot(1001, 'future scene', 'image'), now_ns=1000) is None
+
+
+def test_future_robot_heartbeat_does_not_extend_caption_or_replay_on_arrival():
+    c = SubtitleComposer(navigation_freshness_ns=100, scene_freshness_ns=500,
+                         max_ttl_ns=100, navigation_clock_skew_ns=60)
+    assert c.update_navigation(NavigationSnapshot(1034, 'NAVIGATING', 'B', 'trip'),
+                               now_ns=1000).ttl_ns == 100
+    assert c.update_navigation(NavigationSnapshot(1084, 'NAVIGATING', 'B', 'trip'),
+                               now_ns=1050) is None
+    assert c.tick(now_ns=1100).text == ''
+    assert c.update_navigation(NavigationSnapshot(1135, 'ARRIVED', 'B', 'trip'),
+                               now_ns=1101).text == 'ถึงจุด Bแล้วครับ'
+
+
+@pytest.mark.parametrize('skew', [-1, 0.5, True])
+def test_navigation_clock_skew_requires_nonnegative_integer(skew):
+    with pytest.raises(ValueError):
+        SubtitleComposer(navigation_freshness_ns=100, scene_freshness_ns=500,
+                         max_ttl_ns=100, navigation_clock_skew_ns=skew)
+
+
 def test_home_start_and_heartbeat_are_single_event(composer):
     assert composer.update_navigation(NavigationSnapshot(1000, 'HOME'), now_ns=1000) == Caption(
         1000, 'พร้อมนำทางครับ', 100, request_id='',

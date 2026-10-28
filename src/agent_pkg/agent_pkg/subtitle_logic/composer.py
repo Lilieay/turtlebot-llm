@@ -12,11 +12,15 @@ class SubtitleComposer:
     """Own fresh sources, navigation events, and the caption currently being read."""
 
     def __init__(self, *, navigation_freshness_ns: int,
-                 scene_freshness_ns: int, max_ttl_ns: int) -> None:
+                 scene_freshness_ns: int, max_ttl_ns: int,
+                 navigation_clock_skew_ns: int = 0) -> None:
         for value in (navigation_freshness_ns, scene_freshness_ns, max_ttl_ns):
             if type(value) is not int or value <= 0:
                 raise ValueError('subtitle durations must be positive integer nanoseconds')
+        if type(navigation_clock_skew_ns) is not int or navigation_clock_skew_ns < 0:
+            raise ValueError('navigation clock skew must be nonnegative integer nanoseconds')
         self._navigation_freshness_ns = navigation_freshness_ns
+        self._navigation_clock_skew_ns = navigation_clock_skew_ns
         self._scene_freshness_ns = scene_freshness_ns
         self._max_ttl_ns = max_ttl_ns
         self._navigation: NavigationSnapshot | None = None
@@ -39,7 +43,8 @@ class SubtitleComposer:
         self._worded_generation: int | None = None
 
     def update_navigation(self, value: NavigationSnapshot, *, now_ns: int) -> Caption | None:
-        if not self._valid(value.stamp_ns, now_ns, self._navigation_freshness_ns):
+        if not self._valid(value.stamp_ns, now_ns, self._navigation_freshness_ns,
+                           self._navigation_clock_skew_ns):
             return self.tick(now_ns=now_ns)
         if self._navigation is not None and value.stamp_ns <= self._navigation.stamp_ns:
             return self.tick(now_ns=now_ns)
@@ -64,15 +69,13 @@ class SubtitleComposer:
                 self._notice = None
                 self._navigation_event = None
                 self._fault_identity = identity
-                self._fault_deadline = min(value.stamp_ns + self._max_ttl_ns,
-                                           value.stamp_ns + self._navigation_freshness_ns)
+                self._fault_deadline = self._navigation_deadline(value, now_ns)
             else:
                 self._fault_identity = None
                 self._fault_deadline = None
                 text = self._navigation_text(value, previous)
                 if text:
-                    deadline = min(value.stamp_ns + self._max_ttl_ns,
-                                   value.stamp_ns + self._navigation_freshness_ns)
+                    deadline = self._navigation_deadline(value, now_ns)
                     self._navigation_event = (value, deadline, text)
                 else:
                     self._navigation_event = None
@@ -130,17 +133,16 @@ class SubtitleComposer:
         if self._active and now_ns >= self._active[1]:
             self._active = None
         nav = self._navigation
-        nav_fresh = bool(nav and 0 <= now_ns - nav.stamp_ns < self._navigation_freshness_ns)
+        nav_fresh = bool(nav and self._valid(
+            nav.stamp_ns, now_ns, self._navigation_freshness_ns, self._navigation_clock_skew_ns,
+        ))
         fault = bool(nav_fresh and self._fault(nav))
 
         if fault:
             identity = (nav.phase, nav.destination_id, nav.request_id, nav.error_code)
             if identity != self._fault_identity:
                 self._fault_identity = identity
-            deadline = self._fault_deadline or min(
-                nav.stamp_ns + self._max_ttl_ns,
-                nav.stamp_ns + self._navigation_freshness_ns,
-            )
+            deadline = self._fault_deadline or self._navigation_deadline(nav, now_ns)
             if now_ns < deadline:
                 return self._show('fault', deadline, format_navigation(nav), '', '', now_ns)
             self._active = None
@@ -200,6 +202,12 @@ class SubtitleComposer:
                 return 'พร้อมนำทางครับ'
             return 'กลับถึงจุดรอแล้วครับ' if previous.phase == 'RETURNING_HOME' else ''
         return format_navigation(value)
+
+    def _navigation_deadline(self, value: NavigationSnapshot, now_ns: int) -> int:
+        # Retain source ordering; a future source must not extend the display TTL.
+        return min(value.stamp_ns, now_ns) + min(
+            self._max_ttl_ns, self._navigation_freshness_ns,
+        )
 
     @staticmethod
     def _fault(value: NavigationSnapshot) -> bool:
@@ -261,8 +269,9 @@ class SubtitleComposer:
         return Caption(now_ns, '', 0)
 
     @staticmethod
-    def _valid(stamp_ns: int, now_ns: int, freshness_ns: int) -> bool:
-        return 0 < stamp_ns <= now_ns and now_ns - stamp_ns < freshness_ns
+    def _valid(stamp_ns: int, now_ns: int, freshness_ns: int,
+               clock_skew_ns: int = 0) -> bool:
+        return 0 < stamp_ns <= now_ns + clock_skew_ns and now_ns - stamp_ns < freshness_ns
 
     @staticmethod
     def _normalize(text: str) -> str:

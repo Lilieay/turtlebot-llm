@@ -112,6 +112,16 @@ def navigation(node, phase):
                    destination_id='B', request_id='r', error_code=0)
 
 
+def test_robot_transition_ahead_by_observed_vm_skew_is_published(bridge):
+    node, _, _, _ = bridge
+    message = navigation(node, 'NAVIGATING')
+    message.stamp.nanosec += 342_000_000
+    node._on_navigation(message)
+    assert node.captions[-1].text == 'กำลังพาไปจุด Bครับ'
+    assert timestamp_ns(node.captions[-1].stamp) == node.now
+    assert timestamp_ns(node.captions[-1].ttl) <= 2 * NANOSECONDS
+
+
 def test_no_motion_from_intent_and_exact_subscription(bridge):
     node, model, _, _ = bridge
     assert (settings.USER_REQUEST_TOPIC, 10) in node.subscriptions
