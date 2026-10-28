@@ -224,3 +224,38 @@ def test_stale_notice_for_terminal_request_never_overrides(terminal, arrival_ord
         result = c.update_navigation(terminal_state, now_ns=1020)
         assert result.text in ('ถึงจุด Bแล้วครับ', 'ยกเลิกการนำทางแล้วครับ')
     assert c.tick(now_ns=1030) is None
+
+
+@pytest.mark.parametrize('phase', ['NAVIGATING', 'ARRIVED'])
+def test_new_robot_event_preempts_older_dialogue_instead_of_losing_caption(phase):
+    c = SubtitleComposer(navigation_freshness_ns=2_000_000_000,
+                         scene_freshness_ns=10_000_000_000, max_ttl_ns=3_000_000_000)
+    c.update_notice(RequestNotice(1_000_000_000, 'chat', 'คุยกันครับ', 's', 'UNSUPPORTED'),
+                    now_ns=1_000_000_000)
+    caption = c.update_navigation(NavigationSnapshot(1_200_000_000, phase, 'B', 'trip'),
+                                  now_ns=1_200_000_000)
+    assert caption is not None
+    assert caption.request_id == 'trip'
+    assert 'จุด B' in caption.text
+
+
+@pytest.mark.parametrize('reason', ['CLARIFY', 'UNSUPPORTED'])
+def test_delayed_old_dialogue_does_not_replace_new_navigation(composer, reason):
+    composer.update_navigation(NavigationSnapshot(1020, 'NAVIGATING', 'B', 'trip'), now_ns=1020)
+    original = composer.wording_event(now_ns=1020)
+    assert composer.update_notice(RequestNotice(1010, 'chat', 'old', 's', reason), now_ns=1030) is None
+    assert composer.wording_event(now_ns=1030) == original
+
+
+def test_new_chat_during_existing_trip_is_not_rejected_by_later_heartbeat(composer):
+    composer.update_navigation(NavigationSnapshot(1000, 'NAVIGATING', 'B', 'trip'), now_ns=1000)
+    composer.update_navigation(NavigationSnapshot(1050, 'NAVIGATING', 'B', 'trip'), now_ns=1050)
+    caption = composer.update_notice(RequestNotice(1040, 'chat', 'new chat', 's', 'UNSUPPORTED'), now_ns=1060)
+    assert caption.text == 'new chat'
+
+
+def test_new_navigation_invalidates_previous_dialogue_wording(composer):
+    composer.update_notice(RequestNotice(1000, 'chat', 'old', 's', 'CLARIFY'), now_ns=1000)
+    previous = composer.wording_event(now_ns=1000)
+    composer.update_navigation(NavigationSnapshot(1020, 'NAVIGATING', 'B', 'trip'), now_ns=1020)
+    assert composer.apply_wording(previous, 'old generated', now_ns=1030) is None

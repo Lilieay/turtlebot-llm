@@ -256,3 +256,24 @@ def test_friendly_waits_then_emits_generated_or_failure_fallback(bridge, reply):
     node._on_timer()
     assert [c.text for c in node.captions] == [reply or 'fallback']
     assert node.captions[0].ttl.nanosec or node.captions[0].ttl.sec
+
+
+def test_friendly_navigation_fallback_preempts_waiting_chat_without_waiting_for_model(bridge):
+    node, model, release, started = bridge
+    node.parameters['subtitle_mode'].value = 'friendly'
+    node._on_user_request(Message(session_id='s', request_id='chat', text='สวัสดี'))
+    chat = intent(node, Message.UNSUPPORTED, text='old chat')
+    chat.request_id = 'chat'
+    node._on_intent_result(chat)
+    assert started.wait(1)
+    old_event = model.jobs[0].event
+    assert not node.captions
+    node.now += 100_000_000
+    node._on_user_request(Message(session_id='s', request_id='r', text='ไปจุด B'))
+    node._on_intent_result(intent(node, Message.NAVIGATE))
+    node._on_navigation(navigation(node, 'NAVIGATING'))
+    assert node.captions[-1].text == 'กำลังพาไปจุด Bครับ'
+    assert node.captions[-1].request_id == 'r'
+    node._worker.take = lambda: (old_event, 'old generated')
+    node._on_timer()
+    assert node.captions[-1].text == 'กำลังพาไปจุด Bครับ'

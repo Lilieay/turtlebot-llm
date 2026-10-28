@@ -21,6 +21,7 @@ class SubtitleComposer:
         self._max_ttl_ns = max_ttl_ns
         self._navigation: NavigationSnapshot | None = None
         self._navigation_identity: tuple | None = None
+        self._navigation_transition: NavigationSnapshot | None = None
         self._navigation_event: tuple[NavigationSnapshot, int, str] | None = None
         self._scene: SceneSnapshot | None = None
         self._scene_waiting: tuple[SceneSnapshot, str] | None = None
@@ -48,6 +49,12 @@ class SubtitleComposer:
         if identity != self._navigation_identity:
             self.invalidate_wording()
             self._navigation_identity = identity
+            self._navigation_transition = value
+            if (self._notice and self._notice.reason in ('CLARIFY', 'UNSUPPORTED')
+                    and value.phase in ('NAVIGATING', 'ARRIVED', 'CANCELED')
+                    and value.stamp_ns >= self._notice.stamp_ns):
+                self._notice = None
+                self._active = None
             if (value.phase in ('ARRIVED', 'CANCELED') and self._notice
                     and self._notice.request_id == value.request_id
                     and value.stamp_ns >= self._notice.stamp_ns):
@@ -98,17 +105,24 @@ class SubtitleComposer:
             return self.tick(now_ns=now_ns)
         if (value.session_id, value.request_id) in self._notice_seen:
             return self.tick(now_ns=now_ns)
-        self._notice_seen[(value.session_id, value.request_id)] = value.stamp_ns
-        while len(self._notice_seen) > 64:
-            del self._notice_seen[next(iter(self._notice_seen))]
-        self.invalidate_wording()
-        self._notice_stamp_ns = value.stamp_ns
         # A terminal navigation state wins over a delayed notice for its request.
         nav = self._navigation
         if (nav and nav.phase in ('ARRIVED', 'CANCELED')
                 and nav.request_id == value.request_id
                 and nav.stamp_ns >= value.stamp_ns):
             return self.tick(now_ns=now_ns)
+        # Compare against the phase transition, not later heartbeat timestamps:
+        # a newer conversation during an existing trip must still be answered.
+        transition = self._navigation_transition
+        if (value.reason in ('CLARIFY', 'UNSUPPORTED') and transition
+                and transition.phase in ('NAVIGATING', 'ARRIVED', 'CANCELED')
+                and transition.stamp_ns >= value.stamp_ns):
+            return self.tick(now_ns=now_ns)
+        self._notice_seen[(value.session_id, value.request_id)] = value.stamp_ns
+        while len(self._notice_seen) > 64:
+            del self._notice_seen[next(iter(self._notice_seen))]
+        self.invalidate_wording()
+        self._notice_stamp_ns = value.stamp_ns
         self._notice = value
         return self.tick(now_ns=now_ns)
 
