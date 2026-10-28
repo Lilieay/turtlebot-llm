@@ -231,6 +231,8 @@ def test_worker_provider_failure_keeps_fallback(failure):
 def test_missing_key_is_optional_and_provider_timeout_is_bounded(monkeypatch):
     import sys
     calls = []
+    monkeypatch.delenv('GROQ_API_KEY', raising=False)
+    monkeypatch.setenv('GROQ_SUBTITLE_API_KEY', 'subtitle-test-key')
 
     def unavailable(**kwargs):
         calls.append(kwargs)
@@ -244,7 +246,7 @@ def test_missing_key_is_optional_and_provider_timeout_is_bounded(monkeypatch):
     with pytest.raises(ValueError):
         model.complete(job)
     assert model.complete(job) == ''
-    assert calls == [{'timeout': 2.0, 'max_retries': 0}]
+    assert calls == [{'api_key': 'subtitle-test-key', 'timeout': 2.0, 'max_retries': 0}]
     model.close()
 
 
@@ -387,3 +389,39 @@ def test_generated_caption_must_fit_one_short_line():
     assert validate_wording(job, 'ขอบคุณครับ จะให้ผมไปจุดไหนดีครับ')
     assert validate_wording(job, 'ก' * 81) is None
     assert validate_wording(job, 'ขอบคุณครับ\nจะให้ไปจุดไหนดีครับ') is None
+
+
+@pytest.mark.parametrize('dedicated,expected', [
+    ('subtitle-test-key', 'subtitle-test-key'),
+    ('  subtitle-test-key  ', 'subtitle-test-key'),
+    (None, None),
+    ('', None),
+    ('   ', None),
+])
+def test_subtitle_key_selection_keeps_intent_key_unchanged(monkeypatch, dedicated, expected):
+    import sys
+    calls = []
+    monkeypatch.setenv('GROQ_API_KEY', 'intent-test-key')
+    if dedicated is None:
+        monkeypatch.delenv('GROQ_SUBTITLE_API_KEY', raising=False)
+    else:
+        monkeypatch.setenv('GROQ_SUBTITLE_API_KEY', dedicated)
+    monkeypatch.setitem(sys.modules, 'dotenv', SimpleNamespace(
+        find_dotenv=lambda **kwargs: '', load_dotenv=lambda path: None))
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+        create=lambda **kwargs: SimpleNamespace(choices=[SimpleNamespace(
+            finish_reason='stop', message=SimpleNamespace(content='ไปจุด B กันครับ'))]))),
+        close=lambda: None)
+    def create_client(**kwargs):
+        calls.append(kwargs)
+        return client
+    monkeypatch.setitem(sys.modules, 'groq', SimpleNamespace(Groq=create_client))
+    _, _, job = nav_job()
+    model = SubtitleModel()
+    try:
+        assert model.complete(job) == ('ไปจุด B กันครับ' if expected else '')
+        assert calls == ([{'api_key': expected, 'timeout': 2.0, 'max_retries': 0}] if expected else [])
+        import os
+        assert os.environ['GROQ_API_KEY'] == 'intent-test-key'
+    finally:
+        model.close()

@@ -23,7 +23,7 @@ colcon --log-base log-colcon build --build-base build-colcon \
   --install-base install-colcon --packages-select agent_pkg
 ```
 
-ใช้ `.env` และ `GROQ_API_KEY` เดิม ไม่ต้อง rebuild ฝั่งหุ่น เพราะ interfaces ไม่เปลี่ยน หลัง build เปิด subtitle ใหม่เพื่อโหลดโค้ดล่าสุด เครื่องใหม่ให้ติดตั้งและ build interfaces ตามหัวข้อติดตั้งด้านล่างก่อน
+ใช้ `.env` เดิม โดย intent ใช้ `GROQ_API_KEY` และ subtitle ใช้ `GROQ_SUBTITLE_API_KEY` แยกกัน ไม่ต้อง rebuild ฝั่งหุ่น เพราะ interfaces ไม่เปลี่ยน หลัง build เปิด subtitle ใหม่เพื่อโหลดโค้ดล่าสุด เครื่องใหม่ให้ติดตั้งและ build interfaces ตามหัวข้อติดตั้งด้านล่างก่อน
 
 ### Terminal 1: Intent
 
@@ -214,11 +214,21 @@ Action Goal มี `request_id`, `destination_id`, `valid_until` ทุกคำ
 
 ### พฤติกรรม subtitle
 
+แยกบัญชี Groq ได้ใน `.env` ของ repo LLM โดยไม่เปลี่ยนสคริปต์:
+
+```dotenv
+GROQ_API_KEY=คีย์บัญชีสำหรับ_intent
+GROQ_SUBTITLE_API_KEY=คีย์อีกบัญชีสำหรับ_subtitle
+```
+
+แยกบัญชีเด็ดขาด: intent ใช้ `GROQ_API_KEY` ส่วน subtitle ใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` ถ้าคีย์ subtitle ว่าง/ไม่ได้ตั้ง จะไม่เรียก subtitle API และใช้ข้อความสำรอง ถ้าโควตาหมดหรือคีย์ผิดก็ใช้ข้อความสำรอง ไม่ย้อนใช้บัญชี intent หลังแก้ `.env` ให้เปิด subtitle ใหม่ ไม่ commit คีย์จริง
+
+
 แสดงข้อความเดียวตามลำดับ fault, ข้อความปฏิเสธคำขอ, navigation event และ scene จาก VLM แจ้งเริ่มเดินและถึงจุดหมายครั้งเดียวต่อเหตุการณ์ Heartbeat ไม่ทำให้พูดซ้ำหรือยืด deadline
 
 Scene รอข้อความสำคัญกว่า เก็บเฉพาะภาพล่าสุด และกรองข้อความซ้ำหลัง normalize whitespace อายุภาพอ้างอิงเวลาถ่าย ไม่ใช่เวลาที่ API ตอบ Backend ส่งค่าว่างเมื่อถึง `stamp + ttl` แต่เว็บค้างข้อความล่าสุดไว้ ส่วน VR ขึ้นกับการจัดการ TTL ของตัวรับ ส่วน message ว่างกับ TTL ศูนย์ใช้ clear ซับ
 
-Subtitle ใช้ตัวเรียก Groq แยกจาก intent โดยใช้ API key เดิม โมเดล `openai/gpt-oss-20b`, reasoning `low`, completion budget 1,024 tokens (รวม reasoning), timeout 2 วินาทีและไม่ retry คำตอบที่สร้างจำกัดหนึ่งประโยค/หนึ่งบรรทัด ไม่เกิน 80 ตัวอักษร; หน้าจอแคบยังอาจตัดบรรทัดได้ ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น ใช้ worker เดียวและ pending ล่าสุดหนึ่งงาน ผลที่เก่ากว่าสถานะปัจจุบันถูกทิ้ง
+Subtitle ใช้ตัวเรียก Groq แยกจาก intent โดยใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` เพื่อแยกโควตาจาก intent โมเดล `openai/gpt-oss-20b`, reasoning `low`, completion budget 1,024 tokens (รวม reasoning), timeout 2 วินาทีและไม่ retry คำตอบที่สร้างจำกัดหนึ่งประโยค/หนึ่งบรรทัด ไม่เกิน 80 ตัวอักษร; หน้าจอแคบยังอาจตัดบรรทัดได้ ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น ใช้ worker เดียวและ pending ล่าสุดหนึ่งงาน ผลที่เก่ากว่าสถานะปัจจุบันถูกทิ้ง
 
 เดโมนี้ใช้ปลายทาง A/B/C ไม่มีภาพกล้องหรือ VLM จึงไม่อ้างว่าเห็นสิ่งกีดขวางหรือกำลังเปลี่ยนเส้นทาง ความสามารถ VLM ในเอกสารเป็นตัวเลือกสำหรับอนาคต
 

@@ -221,6 +221,16 @@ One model worker owns at most one call and keeps its slot until that call actual
 
 ## Subtitle ในระบบจริง
 
+แยกบัญชี Groq ได้ใน `.env` ของ repo LLM โดยไม่เปลี่ยนสคริปต์:
+
+```dotenv
+GROQ_API_KEY=คีย์บัญชีสำหรับ_intent
+GROQ_SUBTITLE_API_KEY=คีย์อีกบัญชีสำหรับ_subtitle
+```
+
+แยกบัญชีเด็ดขาด: intent ใช้ `GROQ_API_KEY` ส่วน subtitle ใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` ถ้าคีย์ subtitle ว่าง/ไม่ได้ตั้ง จะไม่เรียก subtitle API และใช้ข้อความสำรอง ถ้าโควตาหมดหรือคีย์ผิดก็ใช้ข้อความสำรอง ไม่ย้อนใช้บัญชี intent หลังแก้ `.env` ให้เปิด subtitle ใหม่ ไม่ commit คีย์จริง
+
+
 คำสั่งรันจริงแยก Terminal อยู่ด้านบนของ [README หลัก](../../README.md) ใช้ `bash run_tailscale.sh subtitle` โดยไม่แก้สคริปต์เดิม ค่าเริ่มต้น `subtitle_mode=standard` สลับระหว่างรันหลัง `source setup_tailscale_ros.sh` ด้วย:
 
 ```bash
@@ -232,7 +242,7 @@ ros2 param set /subtitle_node subtitle_mode standard
 
 Node อ่าน `/guide/user_request` เพื่อจับคู่ข้อความตาม session/request และอ่าน `/guide/intent_result` เพื่อแสดง CLARIFY/UNSUPPORTED ส่วน NAVIGATE เป็นเพียงผลตีความ ไม่ทำให้ subtitle อ้างว่าหุ่นเดินจนกว่าจะได้รับ NavigationState ยืนยัน โหมด friendly รอ Groq สำหรับคำคุยก่อนใช้ fallback เมื่อไม่ได้คำตอบ โหมด standard และสถานะนำทาง/ข้อผิดพลาดยังแสดง fallback ทันที
 
-ตัวเรียก Groq แยกจาก intent ใช้ `.env` เดิมและ `openai/gpt-oss-20b` โดยมี `reasoning_effort=low`, completion budget 1,024 tokens รวม reasoning, timeout 2 วินาทีและไม่ retry ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น จำกัดคำตอบที่สร้างไม่เกิน 80 ตัวอักษรและไม่ขึ้นบรรทัดใหม่ ขนาดหน้าจอยังทำให้ข้อความ wrap ได้
+ตัวเรียก Groq แยกจาก intent ใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` ใน `.env` เดิมและ `openai/gpt-oss-20b` โดยมี `reasoning_effort=low`, completion budget 1,024 tokens รวม reasoning, timeout 2 วินาทีและไม่ retry ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น จำกัดคำตอบที่สร้างไม่เกิน 80 ตัวอักษรและไม่ขึ้นบรรทัดใหม่ ขนาดหน้าจอยังทำให้ข้อความ wrap ได้
 
 Worker ไม่บล็อก ROS callbacks เก็บหนึ่งงานที่รันและหนึ่ง pending ล่าสุด ตรวจ generation ก่อนแทนข้อความ และไม่ต่อ deadline เดิม ผลมาช้าหรือถูกตัดกลางประโยคจะไม่ใช้ เว็บเก็บข้อความล่าสุดจนมีข้อความใหม่มาแทน แต่ ROS clear/TTL ยังคงเดิม เดโมนี้ไม่ใช้ VLM และไม่อ้างการหลบสิ่งกีดขวางหรือเปลี่ยนเส้นทาง
 

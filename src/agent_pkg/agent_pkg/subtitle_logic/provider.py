@@ -1,6 +1,7 @@
 """Isolated optional subtitle provider; no intent model or command access."""
 
 import json
+import os
 
 from agent_pkg.catalog.settings import MODEL_NAME
 
@@ -65,7 +66,10 @@ class SubtitleModel:
             from dotenv import find_dotenv, load_dotenv
             from groq import Groq
             load_dotenv(find_dotenv(usecwd=True))
-            self._client = Groq(timeout=2.0, max_retries=0)
+            api_key = os.environ.get('GROQ_SUBTITLE_API_KEY', '').strip()
+            if not api_key:
+                return ''
+            self._client = Groq(api_key=api_key, timeout=2.0, max_retries=0)
         if self._client is None:
             return ''
         event = job.event
