@@ -12,6 +12,12 @@
 
 ก่อนเปิดชุดจริง ตรวจ `tailscale status` และ `tailscale ping 100.127.193.83` ใน WSL ให้ VM ติดต่อได้ ใช้ Tailscale ภายใน WSL และ disconnect ฝั่ง Windows ตามการตั้งค่าชุดนี้ อย่าเปิด node ซ้อนกับชุดเดิม และไม่เปิด mock Robot บน domain ของหุ่นจริง
 
+### Google fallback เมื่อ Groq เต็มโควตา (เลือกเปิด)
+
+Branch `feat/google-model-fallback` เพิ่ม Google สำรองให้ intent/subtitle เฉพาะ Groq HTTP 429 ปิดเป็นค่าเริ่มต้น เปิดโดยเพิ่ม `GOOGLE_API_KEY` และ `GOOGLE_FALLBACK_ENABLED=true` ใน `.env` แล้วเปิดสอง node ใหม่ ใช้ `gemini-3.5-flash-lite` เน้นความเร็ว โดย Groq สองบัญชียังแยกกันตามเดิม
+
+ดู [รายการ env ทั้งหมด วิธีทดสอบ Google และปิด fallback](docs/google_fallback.md) ก่อนเปิดใช้งาน API key และสิทธิ์โมเดลของ Google ต้องพร้อม ไม่ต้องแก้สคริปต์รันหรือฝั่งหุ่น
+
 ### Build หลังแก้ subtitle (เครื่องที่ติดตั้งไว้แล้ว)
 
 ```bash
@@ -221,7 +227,7 @@ GROQ_API_KEY=คีย์บัญชีสำหรับ_intent
 GROQ_SUBTITLE_API_KEY=คีย์อีกบัญชีสำหรับ_subtitle
 ```
 
-แยกบัญชีเด็ดขาด: intent ใช้ `GROQ_API_KEY` ส่วน subtitle ใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` ถ้าคีย์ subtitle ว่าง/ไม่ได้ตั้ง จะไม่เรียก subtitle API และใช้ข้อความสำรอง ถ้าโควตาหมดหรือคีย์ผิดก็ใช้ข้อความสำรอง ไม่ย้อนใช้บัญชี intent หลังแก้ `.env` ให้เปิด subtitle ใหม่ ไม่ commit คีย์จริง
+แยกบัญชี Groq เด็ดขาด: intent ใช้ `GROQ_API_KEY` ส่วน subtitle ใช้ `GROQ_SUBTITLE_API_KEY` ไม่ย้อนใช้บัญชี Groq ของ intent ถ้าคีย์ subtitle ว่าง/ไม่ได้ตั้ง จะไม่เรียก subtitle API ใด ๆ ถ้าเปิด Google fallback สามารถสำรองด้วย Google เฉพาะ Groq HTTP 429 ตาม [คู่มือ fallback](docs/google_fallback.md) มิฉะนั้นใช้ข้อความสำรอง หลังแก้ `.env` ให้เปิด node ใหม่ ไม่ commit คีย์จริง
 
 
 แสดงข้อความเดียวตามลำดับ fault, ข้อความปฏิเสธคำขอ, navigation event และ scene จาก VLM แจ้งเริ่มเดินและถึงจุดหมายครั้งเดียวต่อเหตุการณ์ Heartbeat ไม่ทำให้พูดซ้ำหรือยืด deadline

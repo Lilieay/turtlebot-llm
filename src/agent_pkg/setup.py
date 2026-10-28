@@ -15,6 +15,7 @@ setup(
     install_requires=[
         'setuptools',
         'groq',
+        'httpx>=0.28,<1',
         'anyio<4',
         'python-dotenv'
     ],

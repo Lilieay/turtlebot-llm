@@ -4,6 +4,7 @@ import json
 import os
 
 from agent_pkg.catalog.settings import MODEL_NAME
+from agent_pkg.model_fallback import FallbackSettings, QuotaFallback
 
 SYSTEM_PROMPT = '''Write one short friendly first-person Thai robot caption, usually <=60
 characters, hard maximum 80 characters including spaces and punctuation.
@@ -56,9 +57,10 @@ No conversation history is supplied: do not pretend to remember earlier turns.
 class SubtitleModel:
     """Lazy SDK setup keeps missing credentials/dependencies harmless."""
 
-    def __init__(self, client=None):
+    def __init__(self, client=None, *, fallback=None):
         self._client = client
         self._attempted = client is not None
+        self._fallback = fallback
 
     def complete(self, job):
         if not self._attempted:
@@ -72,18 +74,28 @@ class SubtitleModel:
             self._client = Groq(api_key=api_key, timeout=2.0, max_retries=0)
         if self._client is None:
             return ''
+        if self._fallback is None:
+            self._fallback = QuotaFallback(FallbackSettings.from_env('subtitle'), total_timeout=2.0)
         event = job.event
+        system = (SYSTEM_PROMPT.replace('UNSUPPORTED explains inability.',
+                                       'UNSUPPORTED has no confirmed navigation command.') + FRIENDLY_PROMPT
+                  if job.mode == 'friendly' else SYSTEM_PROMPT)
+        prompt = json.dumps({
+            'authoritative_phase': event.phase,
+            'authoritative_destination': event.destination_id,
+            'quoted_fallback': event.fallback,
+            'quoted_user_text': job.user_text,
+        }, ensure_ascii=False)
+        return self._fallback.complete(
+            lambda timeout: self._complete_groq(system, prompt, timeout), system, prompt)
+
+    def _complete_groq(self, system, prompt, timeout):
         response = self._client.chat.completions.create(
             # GPT-OSS counts reasoning against the completion budget too.
             model=MODEL_NAME, max_completion_tokens=1024, reasoning_effort='low',
-            messages=[{'role': 'system', 'content': (SYSTEM_PROMPT.replace('UNSUPPORTED explains inability.', 'UNSUPPORTED has no confirmed navigation command.') + FRIENDLY_PROMPT
-                                 if job.mode == 'friendly' else SYSTEM_PROMPT)},
-                      {'role': 'user', 'content': json.dumps({
-                          'authoritative_phase': event.phase,
-                          'authoritative_destination': event.destination_id,
-                          'quoted_fallback': event.fallback,
-                          'quoted_user_text': job.user_text,
-                      }, ensure_ascii=False)}],
+            timeout=timeout,
+            messages=[{'role': 'system', 'content': system},
+                      {'role': 'user', 'content': prompt}],
         )
         choice = response.choices[0]
         if choice.finish_reason != 'stop':

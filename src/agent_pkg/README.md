@@ -219,6 +219,10 @@ The bounded local cache records the last 256 command IDs at the moment a send is
 
 One model worker owns at most one call and keeps its slot until that call actually completes. The controller owns request state and polls model and Action futures from the single ROS executor without blocking subscriptions. Shutdown waits for model work before closing the provider client.
 
+## Google quota fallback
+
+`model_fallback.py` รวมการตั้งค่า, cooldown และตัวเรียก Gemini REST ไว้ที่ provider boundary ใช้เฉพาะเมื่อ Groq HTTP 429 ไม่เปลี่ยน intent controller, ROS interfaces หรือ Goal lifecycle ค่าเริ่มต้นปิด เปิดด้วย `GOOGLE_API_KEY` และ `GOOGLE_FALLBACK_ENABLED=true` รายการค่าและวิธีปิดอยู่ใน [คู่มือ fallback](../../docs/google_fallback.md)
+
 ## Subtitle ในระบบจริง
 
 แยกบัญชี Groq ได้ใน `.env` ของ repo LLM โดยไม่เปลี่ยนสคริปต์:
@@ -228,7 +232,7 @@ GROQ_API_KEY=คีย์บัญชีสำหรับ_intent
 GROQ_SUBTITLE_API_KEY=คีย์อีกบัญชีสำหรับ_subtitle
 ```
 
-แยกบัญชีเด็ดขาด: intent ใช้ `GROQ_API_KEY` ส่วน subtitle ใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` ถ้าคีย์ subtitle ว่าง/ไม่ได้ตั้ง จะไม่เรียก subtitle API และใช้ข้อความสำรอง ถ้าโควตาหมดหรือคีย์ผิดก็ใช้ข้อความสำรอง ไม่ย้อนใช้บัญชี intent หลังแก้ `.env` ให้เปิด subtitle ใหม่ ไม่ commit คีย์จริง
+แยกบัญชี Groq เด็ดขาด: intent ใช้ `GROQ_API_KEY` ส่วน subtitle ใช้ `GROQ_SUBTITLE_API_KEY` ไม่ย้อนใช้บัญชี Groq ของ intent ถ้าคีย์ subtitle ว่าง/ไม่ได้ตั้ง จะไม่เรียก subtitle API ใด ๆ ถ้าเปิด Google fallback สามารถสำรองด้วย Google เฉพาะ Groq HTTP 429 ตาม [คู่มือ fallback](../../docs/google_fallback.md) มิฉะนั้นใช้ข้อความสำรอง หลังแก้ `.env` ให้เปิด node ใหม่ ไม่ commit คีย์จริง
 
 
 คำสั่งรันจริงแยก Terminal อยู่ด้านบนของ [README หลัก](../../README.md) ใช้ `bash run_tailscale.sh subtitle` โดยไม่แก้สคริปต์เดิม ค่าเริ่มต้น `subtitle_mode=standard` สลับระหว่างรันหลัง `source setup_tailscale_ros.sh` ด้วย:
