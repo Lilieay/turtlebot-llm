@@ -206,3 +206,21 @@ def test_navigation_after_notice_waits_only_until_original_deadline(composer):
     assert composer.tick(now_ns=1320) == Caption(
         1320, 'ถึงจุด Aแล้วครับ', 10, request_id='new',
     )
+
+
+@pytest.mark.parametrize('terminal', ['ARRIVED', 'CANCELED'])
+@pytest.mark.parametrize('arrival_order', ['terminal_first', 'notice_first'])
+def test_stale_notice_for_terminal_request_never_overrides(terminal, arrival_order):
+    c = SubtitleComposer(navigation_freshness_ns=1000, scene_freshness_ns=500,
+                         max_ttl_ns=300)
+    terminal_state = NavigationSnapshot(1020, terminal, 'B', 'same-request')
+    old_notice = RequestNotice(1010, 'same-request', 'หุ่นยังไม่ว่างครับ')
+    if arrival_order == 'terminal_first':
+        result = c.update_navigation(terminal_state, now_ns=1020)
+        assert result.text in ('ถึงจุด Bแล้วครับ', 'ยกเลิกการนำทางแล้วครับ')
+        assert c.update_notice(old_notice, now_ns=1030) is None
+    else:
+        c.update_notice(old_notice, now_ns=1010)
+        result = c.update_navigation(terminal_state, now_ns=1020)
+        assert result.text in ('ถึงจุด Bแล้วครับ', 'ยกเลิกการนำทางแล้วครับ')
+    assert c.tick(now_ns=1030) is None

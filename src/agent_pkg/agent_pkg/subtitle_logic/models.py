@@ -12,6 +12,7 @@ class NavigationSnapshot:
     destination_id: str = ''
     request_id: str = ''
     error_code: int = 0
+    return_to_start: bool = False
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,8 @@ class RequestNotice:
     stamp_ns: int
     request_id: str
     text: str
+    session_id: str = ''
+    reason: str = ''
 
 
 @dataclass(frozen=True)
@@ -41,3 +44,17 @@ class Caption:
     ttl_ns: int
     request_id: str = ''
     observation_id: str = ''
+
+
+@dataclass(frozen=True)
+class WordingEvent:
+    """Immutable identity and original deadline for optional wording."""
+
+    generation: int
+    deadline_ns: int
+    kind: str
+    phase: str
+    destination_id: str
+    request_id: str
+    session_id: str
+    fallback: str

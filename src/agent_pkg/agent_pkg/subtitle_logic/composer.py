@@ -4,7 +4,7 @@ import re
 
 from agent_pkg.subtitle_logic.formatting import format_navigation
 from agent_pkg.subtitle_logic.models import (
-    Caption, NavigationSnapshot, RequestNotice, SceneSnapshot,
+    Caption, NavigationSnapshot, RequestNotice, SceneSnapshot, WordingEvent,
 )
 
 
@@ -27,13 +27,15 @@ class SubtitleComposer:
         self._last_scene_shown_text = ''
         self._displayed_scene_text = ''
         self._notice: RequestNotice | None = None
-        self._notice_seen: dict[str, int] = {}
+        self._notice_seen: dict[tuple[str, str], int] = {}
         self._notice_stamp_ns = 0
         self._fault_identity: tuple | None = None
         self._fault_deadline: int | None = None
         self._active: tuple[str, int, str, str, str] | None = None
         self._last_emitted: tuple | None = None
         self._cleared = True
+        self._generation = 0
+        self._worded_generation: int | None = None
 
     def update_navigation(self, value: NavigationSnapshot, *, now_ns: int) -> Caption | None:
         if not self._valid(value.stamp_ns, now_ns, self._navigation_freshness_ns):
@@ -44,7 +46,13 @@ class SubtitleComposer:
         self._navigation = value
         identity = (value.phase, value.destination_id, value.request_id, value.error_code)
         if identity != self._navigation_identity:
+            self.invalidate_wording()
             self._navigation_identity = identity
+            if (value.phase in ('ARRIVED', 'CANCELED') and self._notice
+                    and self._notice.request_id == value.request_id
+                    and value.stamp_ns >= self._notice.stamp_ns):
+                self._notice = None
+                self._active = None
             if self._fault(value):
                 self._notice = None
                 self._navigation_event = None
@@ -88,10 +96,19 @@ class SubtitleComposer:
             return self.tick(now_ns=now_ns)
         if value.stamp_ns <= self._notice_stamp_ns:
             return self.tick(now_ns=now_ns)
-        if value.request_id in self._notice_seen:
+        if (value.session_id, value.request_id) in self._notice_seen:
             return self.tick(now_ns=now_ns)
-        self._notice_seen[value.request_id] = value.stamp_ns
+        self._notice_seen[(value.session_id, value.request_id)] = value.stamp_ns
+        while len(self._notice_seen) > 64:
+            del self._notice_seen[next(iter(self._notice_seen))]
+        self.invalidate_wording()
         self._notice_stamp_ns = value.stamp_ns
+        # A terminal navigation state wins over a delayed notice for its request.
+        nav = self._navigation
+        if (nav and nav.phase in ('ARRIVED', 'CANCELED')
+                and nav.request_id == value.request_id
+                and nav.stamp_ns >= value.stamp_ns):
+            return self.tick(now_ns=now_ns)
         self._notice = value
         return self.tick(now_ns=now_ns)
 
@@ -178,7 +195,39 @@ class SubtitleComposer:
 
     def _show(self, kind: str, deadline: int, text: str, request_id: str,
               observation_id: str, now_ns: int) -> Caption | None:
-        self._active = (kind, deadline, text, request_id, observation_id)
+        identity = (kind, deadline, request_id, observation_id)
+        if not self._active or (self._active[0], self._active[1], *self._active[3:]) != identity:
+            self._generation += 1
+            self._active = (kind, deadline, text, request_id, observation_id)
+        return self._emit(now_ns)
+
+    def invalidate_wording(self) -> None:
+        """Invalidate outstanding wording without extending or clearing captions."""
+        self._generation += 1
+
+    def wording_event(self, *, now_ns: int) -> WordingEvent | None:
+        """Expose only the currently visible eligible event, never private state."""
+        if not self._active or now_ns >= self._active[1]:
+            return None
+        kind, deadline, text, request, _ = self._active
+        if kind == 'navigation' and self._navigation and not self._fault(self._navigation):
+            nav = self._navigation
+            return WordingEvent(self._generation, deadline, kind, nav.phase,
+                                nav.destination_id, request, '', text)
+        if kind == 'notice' and self._notice and self._notice.reason in ('CLARIFY', 'UNSUPPORTED'):
+            notice = self._notice
+            return WordingEvent(self._generation, deadline, kind, notice.reason,
+                                '', request, notice.session_id, text)
+        return None
+
+    def apply_wording(self, event: WordingEvent, text: str, *, now_ns: int) -> Caption | None:
+        """Replace the same visible event once, retaining its expiry and metadata."""
+        if (self.wording_event(now_ns=now_ns) != event or text == event.fallback
+                or self._worded_generation == event.generation):
+            return None
+        self._worded_generation = event.generation
+        kind, deadline, _, request, observation = self._active
+        self._active = (kind, deadline, text, request, observation)
         return self._emit(now_ns)
 
     def _emit(self, now_ns: int) -> Caption | None:

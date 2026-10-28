@@ -47,7 +47,14 @@ def ros_subtitles():
     context = Context()
     rclpy.init(context=context)
     executor = SingleThreadedExecutor(context=context)
-    bridge = SubtitleNode(context=context, parameter_overrides=[
+    class OfflineModel:
+        def complete(self, job):
+            return ''
+
+        def close(self):
+            pass
+
+    bridge = SubtitleNode(subtitle_model=OfflineModel(), context=context, parameter_overrides=[
         Parameter('subtitle_navigation_freshness_sec', value=0.3),
         Parameter('subtitle_scene_freshness_sec', value=5.0),
         Parameter('subtitle_max_ttl_sec', value=1.0),
@@ -247,3 +254,16 @@ def test_subtitle_parameters_reject_nonpositive_nonfinite_and_wrong_types(name, 
             SubtitleNode(context=context, parameter_overrides=[Parameter(name, value=value)])
     finally:
         context.shutdown()
+
+
+def test_runtime_mode_switch_preserves_default_and_rejects_unknown(ros_subtitles):
+    executor, bridge, sender, captions, states, scenes = ros_subtitles
+    assert bridge.get_parameter('subtitle_mode').value == 'standard'
+    assert bridge.set_parameters([Parameter('subtitle_mode', value='friendly')])[0].successful
+    spin_for(executor, 0.05)
+    assert bridge._subtitle_mode == 'friendly'
+    assert not bridge.set_parameters([Parameter('subtitle_mode', value='unknown')])[0].successful
+    assert bridge.get_parameter('subtitle_mode').value == 'friendly'
+    assert bridge.set_parameters([Parameter('subtitle_mode', value='standard')])[0].successful
+    spin_for(executor, 0.05)
+    assert bridge._subtitle_mode == 'standard'
