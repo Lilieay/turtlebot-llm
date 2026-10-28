@@ -1,8 +1,172 @@
 # TurtleBot3 LLM workspace
 
-การเชื่อมหุ่นจริงปัจจุบันใช้ **Tailscale** ดูคำสั่ง intent, subtitle และ Backend ในหัวข้อ Tailscale ด้านล่าง คำสั่ง LAN เป็นทางเลือกสำหรับเครือข่ายภายใน
+การเชื่อมหุ่นจริงปัจจุบันใช้ **Tailscale** คำสั่ง intent, subtitle และ Backend อยู่ด้านบนของเอกสารนี้ คำสั่ง LAN เป็นทางเลือกสำหรับเครือข่ายภายใน
 
 ระบบ ROS 2 Jazzy สำหรับแปลคำสั่งภาษาไทยเป็นปลายทาง A/B/C ส่ง Action ให้ TurtleBot3 และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพ VLM ใช้ Ubuntu 24.04, Python 3.12 และ Bash
+
+## รันผ่าน Tailscale กับ Robot จริง (วิธีใช้งานปัจจุบัน)
+
+ใช้ Tailscale ภายใน Ubuntu WSL ที่รัน ROS และปิด Tailscale ฝั่ง Windows ตามข้อจำกัดของ WSL VM ต้องอนุญาตให้เครื่อง LLM ติดต่อได้ทั้ง discovery และ DDS data ผ่าน Tailscale
+
+ก่อนเปลี่ยนจาก LAN ครั้งแรก รอให้ไม่มี Goal ค้างแล้วหยุด intent, subtitle และ Backend เดิม สคริปต์ไม่หยุด node ให้ และไม่ติดตั้ง Tailscale หรือเปลี่ยน firewall ให้
+
+ก่อนเปิดชุดจริง ตรวจ `tailscale status` และ `tailscale ping 100.127.193.83` ใน WSL ให้ VM ติดต่อได้ ใช้ Tailscale ภายใน WSL และ disconnect ฝั่ง Windows ตามการตั้งค่าชุดนี้ อย่าเปิด node ซ้อนกับชุดเดิม และไม่เปิด mock Robot บน domain ของหุ่นจริง
+
+### Build หลังแก้ subtitle (เครื่องที่ติดตั้งไว้แล้ว)
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source /opt/ros/jazzy/setup.bash
+source install-colcon/setup.bash
+source .venv/bin/activate
+colcon --log-base log-colcon build --build-base build-colcon \
+  --install-base install-colcon --packages-select agent_pkg
+```
+
+ใช้ `.env` และ `GROQ_API_KEY` เดิม ไม่ต้อง rebuild ฝั่งหุ่น เพราะ interfaces ไม่เปลี่ยน หลัง build เปิด subtitle ใหม่เพื่อโหลดโค้ดล่าสุด เครื่องใหม่ให้ติดตั้งและ build interfaces ตามหัวข้อติดตั้งด้านล่างก่อน
+
+### Terminal 1: Intent
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+bash ./run_tailscale.sh intent
+```
+
+### Terminal 2: Subtitle
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+bash ./run_tailscale.sh subtitle
+```
+
+### Terminal 3: Backend
+
+```bash
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-
+bash booth_web_controller/run_tailscale.sh
+```
+
+ทั้งสามสคริปต์ใช้ Discovery Server `100.127.193.83:11811`, domain 30 และไฟล์ `~/.config/tb3/ros_profile.xml` เดียวกัน สคริปต์ตรวจ Tailscale IP ของ WSL ที่ assign อยู่จริงและใช้ UDP เฉพาะ IP นี้ พร้อม datagram 1200 bytes Intent launcher ใช้ `clock_skew_sec=0.6` ชั่วคราว เปลี่ยนได้ด้วย `TURTLEBOT_CLOCK_SKEW_SEC=0.15 bash ./run_tailscale.sh intent` ค่าเริ่มต้นของ node เมื่อเปิดตรงยังเป็น 0.15
+
+ถ้า Discovery VM เปลี่ยน Tailscale IP ให้ส่ง IP ใหม่เป็น argument สุดท้ายของทั้งสามคำสั่ง หรือ export `TURTLEBOT_TAILSCALE_SERVER_IP` ค่าเดียวกันทุก terminal อย่าใช้ IP ของ Windows แทน VM
+
+### เลือกโหมด subtitle โดยไม่แก้สคริปต์
+
+สคริปต์เดิมเริ่มที่ `standard` หากต้องการให้ตอบคำคุยทั่วไปอย่างเป็นมิตร เปิด Terminal เพิ่มแล้วสลับเป็น `friendly`:
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 param set /subtitle_node subtitle_mode friendly
+ros2 param get /subtitle_node subtitle_mode --no-daemon --spin-time 3
+```
+
+กลับโหมดเดิมด้วย `ros2 param set /subtitle_node subtitle_mode standard` ค่านี้ไม่เก็บข้ามการ restart node จึงสลับใหม่หลังเปิด subtitle แต่ละครั้ง ไม่ต้องแก้ `.env` หรือสคริปต์รัน
+
+ใน `friendly` คำคุย/คำถามรอ Groq ก่อน และใช้ fallback เมื่อ API ล้มเหลวหรือคำตอบไม่ผ่านกฎ ส่วนสถานะเดิน/ถึงแล้วและข้อผิดพลาดแสดงทันที การแต่งข้อความไม่เปลี่ยนผล intent หรือส่ง Goal เพิ่ม
+
+เปิด <http://localhost:8000> หรือ <http://localhost:8000/staff> แล้วขอสิทธิ์ควบคุมก่อนส่งคำสั่ง บนมือถือใช้ HTTPS URL เดิมที่ส่งต่อ `/ws/status` ได้
+
+เว็บเก็บข้อความซับล่าสุดไว้จนมีข้อความใหม่มาแทน แม้ ROS ส่ง clear หลัง TTL หมด การค้างข้อความเป็นพฤติกรรมการแสดงผล ไม่ใช่การยืนยันว่าสถานะ Robot ยังสด และไม่เก็บข้อความข้ามการรีเฟรชหน้า หลังอัปเดต `app.js` ให้กด Ctrl+Shift+R
+
+### เตรียม Tailscale ก่อนเปิดระบบ
+
+ใช้ Tailscale ภายใน Ubuntu WSL และ Disconnect ตัวบน Windows ฝั่ง VM และ Pi ที่รับส่ง DDS ต้องออนไลน์ผ่าน Tailscale และอนุญาตการติดต่อกับเครื่อง LLM ด้วย
+
+ตรวจสถานะจาก Ubuntu WSL ก่อนเปิด ROS:
+
+```bash
+tailscale status
+tailscale ip -4
+ip -4 addr show tailscale0
+```
+
+ต้องเห็น Tailscale IP ของ WSL บน `tailscale0` และเห็น VM `100.127.193.83` อยู่ในรายการ หาก Tailscale ยังไม่ได้เชื่อมต่อ:
+
+```bash
+sudo tailscale up
+```
+
+หากคำสั่งแจ้งว่าติดต่อ Tailscale daemon ไม่ได้ ให้เริ่ม service แล้วเชื่อมต่ออีกครั้ง:
+
+```bash
+sudo systemctl start tailscaled
+sudo tailscale up
+```
+
+หากต้องการให้ daemon เริ่มอัตโนมัติเมื่อ Ubuntu WSL เริ่มทำงาน ให้ตั้งครั้งเดียว:
+
+```bash
+sudo systemctl enable tailscaled
+```
+
+หากมีลิงก์ login ให้เปิดและยืนยันด้วยบัญชีที่ได้รับอนุญาตเข้าถึง VM ไม่ต้อง login ใหม่ทุกครั้ง ตรวจเส้นทางไป VM ก่อนรันระบบได้ด้วย:
+
+```bash
+tailscale ping 100.127.193.83
+```
+
+การ ping สำเร็จยืนยันเส้นทาง Tailscale เท่านั้น ยังต้องตรวจ ROS ด้วย probe หรือ echo ตามคำสั่งด้านล่าง
+
+### หลังเปลี่ยน Wi-Fi หรือ hotspot
+
+ใช้คำสั่ง `run_tailscale.sh` เดิมได้โดยไม่ต้องเปลี่ยน IP Wi-Fi ใน config ตราบใดที่ Tailscale IP ของ VM ยังเดิมและทุกเครื่องติดต่อกันได้ ตรวจ `tailscale status` และ `tailscale ping 100.127.193.83` ก่อน หาก ROS ไม่กลับมาเชื่อมเอง ให้ยืนยันว่าไม่มี Goal ค้างและหุ่นอยู่ในสถานะที่เหมาะสมก่อนหยุดชุดเดิม แล้วเปิด intent, subtitle และ Backend ใหม่ด้วยคำสั่ง Tailscale ด้านบน อย่าเปิด node ซ้อนหรือ source สคริปต์ LAN ทับ
+
+### Terminal 4: ตรวจการเชื่อมต่อ
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+python3 tools/tailscale/robot_vm_link_probe.py \
+  --samples 10 --timeout 5 --warmup-sec 2 \
+  --output /tmp/llm_vm_tailscale_link.json
+ros2 param get /intent_node clock_skew_sec --no-daemon --spin-time 10
+```
+
+ห้าม source `setup_demo_auto_ip.sh` ทับหลัง setup Tailscale และห้ามใช้ `run_robot.sh` สำหรับชุด Tailscale เพราะเป็นสคริปต์ LAN เมื่อต้องการกลับ LAN ให้หยุดชุด Tailscale เมื่อไม่มี Goal ค้าง แล้วเปิด terminal ใหม่ด้วยคำสั่ง LAN เดิม
+
+สคริปต์สร้าง `~/.config/tb3/network.json` กับ `ros_profile.xml` และสำรองไฟล์ก่อนเปลี่ยนด้วย suffix `.before-network-*` หาก IP/profile เปลี่ยนขณะ node ยังรัน สคริปต์ปฏิเสธการเปลี่ยนและให้หยุดชุดเดิมก่อน การเปลี่ยน Wi-Fi มักไม่เปลี่ยน Tailscale IP แต่ไม่ได้รับประกันว่า ROS session จะไม่หลุด
+
+### Terminal สำหรับ echo ข้อมูล ROS ผ่าน Tailscale
+
+เปิดแต่ละคำสั่งใน terminal แยกกัน ทุก terminal ต้องโหลด Tailscale setup ก่อน ไม่ source `setup_demo_auto_ip.sh` ทับ หากใช้ VM IP ที่ต่างจากค่าเริ่มต้น ให้ระบุ IP เดียวกับชุดที่รันอยู่หลัง `setup_tailscale_ros.sh`
+
+#### ดูคำขอจาก Frontend
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --no-daemon
+```
+
+#### ดูผลตีความ intent
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /guide/intent_result ai_interfaces/msg/IntentResult --no-daemon
+```
+
+#### ดูสถานะ Robot
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /robot/navigation_state ai_interfaces/msg/NavigationState \
+  --no-daemon --qos-reliability reliable --qos-durability volatile
+```
+
+ใช้ volatile เพื่อรับสถานะใหม่และรองรับ publisher ทั้ง volatile และ transient-local หากยืนยันแล้วว่า Robot publisher เป็น transient-local และต้องการรับสถานะที่เก็บไว้ทันที ให้เปลี่ยนเป็น `--qos-durability transient_local`
+
+#### ดู Subtitle
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+source ./setup_tailscale_ros.sh
+ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle --no-daemon
+```
+
+คำสั่งเหล่านี้อ่านข้อมูลและไม่ส่ง Goal ใช้ `request_id` จับคู่คำขอ ผล intent และสถานะ Robot ผล `NAVIGATE` ยืนยันการตีความเท่านั้น ต้องดู NavigationState และ Action terminal result ใน log intent ร่วมกันเพื่อยืนยันผลการนำทาง
 
 ## สถาปัตยกรรม
 
@@ -52,7 +216,11 @@ Action Goal มี `request_id`, `destination_id`, `valid_until` ทุกคำ
 
 แสดงข้อความเดียวตามลำดับ fault, ข้อความปฏิเสธคำขอ, navigation event และ scene จาก VLM แจ้งเริ่มเดินและถึงจุดหมายครั้งเดียวต่อเหตุการณ์ Heartbeat ไม่ทำให้พูดซ้ำหรือยืด deadline
 
-Scene รอข้อความสำคัญกว่า เก็บเฉพาะภาพล่าสุด และกรองข้อความซ้ำหลัง normalize whitespace อายุภาพอ้างอิงเวลาถ่าย ไม่ใช่เวลาที่ API ตอบ Backend และ VR ล้างซับเมื่อถึง `stamp + ttl` ส่วน message ว่างกับ TTL ศูนย์ใช้ clear ซับ
+Scene รอข้อความสำคัญกว่า เก็บเฉพาะภาพล่าสุด และกรองข้อความซ้ำหลัง normalize whitespace อายุภาพอ้างอิงเวลาถ่าย ไม่ใช่เวลาที่ API ตอบ Backend ส่งค่าว่างเมื่อถึง `stamp + ttl` แต่เว็บค้างข้อความล่าสุดไว้ ส่วน VR ขึ้นกับการจัดการ TTL ของตัวรับ ส่วน message ว่างกับ TTL ศูนย์ใช้ clear ซับ
+
+Subtitle ใช้ตัวเรียก Groq แยกจาก intent โดยใช้ API key เดิม โมเดล `openai/gpt-oss-20b`, reasoning `low`, completion budget 1,024 tokens (รวม reasoning), timeout 2 วินาทีและไม่ retry คำตอบที่สร้างจำกัดหนึ่งประโยค/หนึ่งบรรทัด ไม่เกิน 80 ตัวอักษร; หน้าจอแคบยังอาจตัดบรรทัดได้ ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น ใช้ worker เดียวและ pending ล่าสุดหนึ่งงาน ผลที่เก่ากว่าสถานะปัจจุบันถูกทิ้ง
+
+เดโมนี้ใช้ปลายทาง A/B/C ไม่มีภาพกล้องหรือ VLM จึงไม่อ้างว่าเห็นสิ่งกีดขวางหรือกำลังเปลี่ยนเส้นทาง ความสามารถ VLM ในเอกสารเป็นตัวเลือกสำหรับอนาคต
 
 รายละเอียดอยู่ใน [agent_pkg](src/agent_pkg/README.md), [ai_interfaces](src/ai_interfaces/README.md) และ [VLM](src/vlm_pkg/README.md)
 
@@ -68,8 +236,8 @@ sudo apt install -y git build-essential python3-dev python3-venv python3-pip \
 	ros-dev-tools ros-jazzy-rmw-fastrtps-cpp
 mkdir -p ~/ros2_ws
 cd ~/ros2_ws
-git clone --branch feature/destination-admission-subtitle https://github.com/Lilieay/turtlebot-llm.git
-git clone --branch feat/robot-integration https://github.com/sirkrid10/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-.git
+git clone --branch feat/llm-subtitle-dialogue https://github.com/Lilieay/turtlebot-llm.git
+git clone --branch feat/persistent-subtitle-display https://github.com/sirkrid10/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-.git
 ```
 
 ข้าม clone สำหรับ repo ที่มีอยู่แล้ว วางทั้งสอง repo ไว้ข้างกันตามตัวอย่าง
@@ -130,136 +298,6 @@ nano .env
 ทุก process ที่ต้องสื่อสารกันต้องใช้ profile, Discovery Server และ interface version เดียวกัน Source ใน terminal หนึ่งไม่เปลี่ยน process หรือ terminal อื่น
 
 `setup_demo_auto_ip.sh` โหลด ROS Jazzy, `install-colcon` และ `.venv` พร้อมเปลี่ยน directory กลับ repo LLM หากไม่ใส่ profile จะใช้ local จึงต้องระบุ `robot` เมื่อเชื่อมหุ่นจริง
-
-## รันผ่าน Tailscale กับ Robot จริง (วิธีใช้งานปัจจุบัน)
-
-ใช้ Tailscale ภายใน Ubuntu WSL ที่รัน ROS และปิด Tailscale ฝั่ง Windows ตามข้อจำกัดของ WSL VM ต้องอนุญาตให้เครื่อง LLM ติดต่อได้ทั้ง discovery และ DDS data ผ่าน Tailscale
-
-ก่อนเปลี่ยนจาก LAN ครั้งแรก รอให้ไม่มี Goal ค้างแล้วหยุด intent, subtitle และ Backend เดิม สคริปต์ไม่หยุด node ให้ และไม่ติดตั้ง Tailscale หรือเปลี่ยน firewall ให้
-
-### เตรียม Tailscale ก่อนเปิดระบบ
-
-ใช้ Tailscale ภายใน Ubuntu WSL และ Disconnect ตัวบน Windows ฝั่ง VM และ Pi ที่รับส่ง DDS ต้องออนไลน์ผ่าน Tailscale และอนุญาตการติดต่อกับเครื่อง LLM ด้วย
-
-ตรวจสถานะจาก Ubuntu WSL ก่อนเปิด ROS:
-
-```bash
-tailscale status
-tailscale ip -4
-ip -4 addr show tailscale0
-```
-
-ต้องเห็น Tailscale IP ของ WSL บน `tailscale0` และเห็น VM `100.127.193.83` อยู่ในรายการ หาก Tailscale ยังไม่ได้เชื่อมต่อ:
-
-```bash
-sudo tailscale up
-```
-
-หากคำสั่งแจ้งว่าติดต่อ Tailscale daemon ไม่ได้ ให้เริ่ม service แล้วเชื่อมต่ออีกครั้ง:
-
-```bash
-sudo systemctl start tailscaled
-sudo tailscale up
-```
-
-หากต้องการให้ daemon เริ่มอัตโนมัติเมื่อ Ubuntu WSL เริ่มทำงาน ให้ตั้งครั้งเดียว:
-
-```bash
-sudo systemctl enable tailscaled
-```
-
-หากมีลิงก์ login ให้เปิดและยืนยันด้วยบัญชีที่ได้รับอนุญาตเข้าถึง VM ไม่ต้อง login ใหม่ทุกครั้ง ตรวจเส้นทางไป VM ก่อนรันระบบได้ด้วย:
-
-```bash
-tailscale ping 100.127.193.83
-```
-
-การ ping สำเร็จยืนยันเส้นทาง Tailscale เท่านั้น ยังต้องตรวจ ROS ด้วย probe หรือ echo ตามคำสั่งด้านล่าง
-
-### หลังเปลี่ยน Wi-Fi หรือ hotspot
-
-ใช้คำสั่ง `run_tailscale.sh` เดิมได้โดยไม่ต้องเปลี่ยน IP Wi-Fi ใน config ตราบใดที่ Tailscale IP ของ VM ยังเดิมและทุกเครื่องติดต่อกันได้ ตรวจ `tailscale status` และ `tailscale ping 100.127.193.83` ก่อน หาก ROS ไม่กลับมาเชื่อมเอง ให้ยืนยันว่าไม่มี Goal ค้างและหุ่นอยู่ในสถานะที่เหมาะสมก่อนหยุดชุดเดิม แล้วเปิด intent, subtitle และ Backend ใหม่ด้วยคำสั่ง Tailscale ด้านล่าง อย่าเปิด node ซ้อนหรือ source สคริปต์ LAN ทับ
-
-### Terminal 1: Intent
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-bash ./run_tailscale.sh intent
-```
-
-### Terminal 2: Subtitle
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-bash ./run_tailscale.sh subtitle
-```
-
-### Terminal 3: Backend
-
-```bash
-cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-
-bash booth_web_controller/run_tailscale.sh
-```
-
-ทั้งสามสคริปต์ใช้ Discovery Server `100.127.193.83:11811`, domain 30 และไฟล์ `~/.config/tb3/ros_profile.xml` เดียวกัน สคริปต์ตรวจ Tailscale IP ของ WSL ที่ assign อยู่จริงและใช้ UDP เฉพาะ IP นี้ พร้อม datagram 1200 bytes Intent launcher ใช้ `clock_skew_sec=0.6` ชั่วคราว เปลี่ยนได้ด้วย `TURTLEBOT_CLOCK_SKEW_SEC=0.15 bash ./run_tailscale.sh intent` ค่าเริ่มต้นของ node เมื่อเปิดตรงยังเป็น 0.15
-
-ถ้า Discovery VM เปลี่ยน Tailscale IP ให้ส่ง IP ใหม่เป็น argument สุดท้ายของทั้งสามคำสั่ง หรือ export `TURTLEBOT_TAILSCALE_SERVER_IP` ค่าเดียวกันทุก terminal อย่าใช้ IP ของ Windows แทน VM
-
-### Terminal 4: ตรวจการเชื่อมต่อ
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-source ./setup_tailscale_ros.sh
-python3 tools/tailscale/robot_vm_link_probe.py \
-  --samples 10 --timeout 5 --warmup-sec 2 \
-  --output /tmp/llm_vm_tailscale_link.json
-ros2 param get /intent_node clock_skew_sec --no-daemon --spin-time 10
-```
-
-ห้าม source `setup_demo_auto_ip.sh` ทับหลัง setup Tailscale และห้ามใช้ `run_robot.sh` สำหรับชุด Tailscale เพราะเป็นสคริปต์ LAN เมื่อต้องการกลับ LAN ให้หยุดชุด Tailscale เมื่อไม่มี Goal ค้าง แล้วเปิด terminal ใหม่ด้วยคำสั่ง LAN เดิม
-
-สคริปต์สร้าง `~/.config/tb3/network.json` กับ `ros_profile.xml` และสำรองไฟล์ก่อนเปลี่ยนด้วย suffix `.before-network-*` หาก IP/profile เปลี่ยนขณะ node ยังรัน สคริปต์ปฏิเสธการเปลี่ยนและให้หยุดชุดเดิมก่อน การเปลี่ยน Wi-Fi มักไม่เปลี่ยน Tailscale IP แต่ไม่ได้รับประกันว่า ROS session จะไม่หลุด
-
-### Terminal สำหรับ echo ข้อมูล ROS ผ่าน Tailscale
-
-เปิดแต่ละคำสั่งใน terminal แยกกัน ทุก terminal ต้องโหลด Tailscale setup ก่อน ไม่ source `setup_demo_auto_ip.sh` ทับ หากใช้ VM IP ที่ต่างจากค่าเริ่มต้น ให้ระบุ IP เดียวกับชุดที่รันอยู่หลัง `setup_tailscale_ros.sh`
-
-#### ดูคำขอจาก Frontend
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-source ./setup_tailscale_ros.sh
-ros2 topic echo /guide/user_request ai_interfaces/msg/UserRequest --no-daemon
-```
-
-#### ดูผลตีความ intent
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-source ./setup_tailscale_ros.sh
-ros2 topic echo /guide/intent_result ai_interfaces/msg/IntentResult --no-daemon
-```
-
-#### ดูสถานะ Robot
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-source ./setup_tailscale_ros.sh
-ros2 topic echo /robot/navigation_state ai_interfaces/msg/NavigationState \
-  --no-daemon --qos-reliability reliable --qos-durability volatile
-```
-
-ใช้ volatile เพื่อรับสถานะใหม่และรองรับ publisher ทั้ง volatile และ transient-local หากยืนยันแล้วว่า Robot publisher เป็น transient-local และต้องการรับสถานะที่เก็บไว้ทันที ให้เปลี่ยนเป็น `--qos-durability transient_local`
-
-#### ดู Subtitle
-
-```bash
-cd ~/ros2_ws/turtlebot-llm
-source ./setup_tailscale_ros.sh
-ros2 topic echo /vr/subtitle ai_interfaces/msg/Subtitle --no-daemon
-```
-
-คำสั่งเหล่านี้อ่านข้อมูลและไม่ส่ง Goal ใช้ `request_id` จับคู่คำขอ ผล intent และสถานะ Robot ผล `NAVIGATE` ยืนยันการตีความเท่านั้น ต้องดู NavigationState และ Action terminal result ใน log intent ร่วมกันเพื่อยืนยันผลการนำทาง
 
 ## ทางเลือก: รัน Robot ผ่าน LAN แยกแต่ละ terminal
 
@@ -357,52 +395,18 @@ bash ~/ros2_ws/turtlebot-llm/run_robot.sh 10.202.238.194
 bash ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-/booth_web_controller/run_robot.sh 10.202.238.194
 ```
 
-## รันเดโมกับ Backend
-
-ใช้ profile local ทั้งชุด แยกแต่ละคำสั่งใน terminal ตามด้านล่าง ไม่เปิดร่วมกับชุด Robot จริง
-
-### Terminal 1: mock Robot
-
-```bash
-source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
-ros2 run agent_pkg mock_robot --ros-args -p trip_duration_sec:=20.0
-```
-
-### Terminal 2: intent
-
-```bash
-source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
-ros2 run agent_pkg intent_node
-```
-
-### Terminal 3: subtitle
-
-```bash
-source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
-ros2 run agent_pkg subtitle_node
-```
-
-### Terminal 4: Backend
-
-```bash
-source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
-cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-/booth_web_controller
-ROS_PROFILE=local USE_MOCK_ROS2=false HOST=0.0.0.0 PORT=8000 bash ./run_booth.sh
-```
-
-`USE_MOCK_ROS2=false` ใช้ ROS จริงกับ mock Robot ที่รันแยก หากตั้ง true จะใช้ standalone simulation ภายใน Backend และไม่ผ่าน intent/subtitle ใน terminal อื่น
-
-ทดลองส่ง A, B, C จากเว็บ ตรวจ request ID และ terminal Action result ของแต่ละเที่ยว หากต้องดู ROS topics ให้ใช้คำสั่ง echo ด้านบนโดยเปลี่ยน setup เป็น local หยุดแต่ละ terminal ด้วย Ctrl+C
-
 ## ทดสอบอัตโนมัติ
 
-รันใน profile local โดยไม่เรียก Groq:
+ตรวจ subtitle ใน profile local ด้วยโมเดลจำลอง ไม่เรียก Groq จริง (ต้อง source ROS เพื่อให้ชุด ROS integration ไม่ถูกข้าม):
 
 ```bash
 TURTLEBOT_START_ROS_DAEMON=0 source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
 export PYTHONPATH="$PWD/src/agent_pkg${PYTHONPATH:+:$PYTHONPATH}"
 export ROS_LOG_DIR=/tmp/turtlebot-tests
-python3 -m pytest src/agent_pkg/test -m 'not linter' -q
+python -m pytest src/agent_pkg/test/test_subtitle_composer.py \
+  src/agent_pkg/test/test_subtitle_dialogue.py \
+  src/agent_pkg/test/test_subtitle_boundary.py \
+  src/agent_pkg/test/test_subtitle_node.py -q
 ```
 
 หาก environment ไม่อนุญาต UDP socket ให้ทดสอบเฉพาะ logic โดยแยก ROS integration ที่ต้องใช้เครือข่ายออก ผลทดสอบอัตโนมัติไม่ยืนยันการเดินของหุ่นจริง
@@ -575,3 +579,40 @@ ros2 run vlm_pkg vlm_node --ros-args \
 ```
 
 เปิด VLM แยกจาก intent/subtitle เพื่อให้การนำทางและข้อความสถานะ Robot ทำงานต่อได้เมื่อไม่ได้ใช้คำบรรยายภาพ
+
+## รันเดโมกับ Backend
+
+ใช้ profile local ทั้งชุด แยกแต่ละคำสั่งใน terminal ตามด้านล่าง ไม่เปิดร่วมกับชุด Robot จริง
+
+### Terminal 1: mock Robot
+
+```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+ros2 run agent_pkg mock_robot --ros-args -p trip_duration_sec:=20.0
+```
+
+### Terminal 2: intent
+
+```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+ros2 run agent_pkg intent_node
+```
+
+### Terminal 3: subtitle
+
+```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+ros2 run agent_pkg subtitle_node
+```
+
+### Terminal 4: Backend
+
+```bash
+source ~/ros2_ws/turtlebot-llm/setup_demo_auto_ip.sh local
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-/booth_web_controller
+ROS_PROFILE=local USE_MOCK_ROS2=false HOST=0.0.0.0 PORT=8000 bash ./run_booth.sh
+```
+
+`USE_MOCK_ROS2=false` ใช้ ROS จริงกับ mock Robot ที่รันแยก หากตั้ง true จะใช้ standalone simulation ภายใน Backend และไม่ผ่าน intent/subtitle ใน terminal อื่น
+
+ทดลองส่ง A, B, C จากเว็บ ตรวจ request ID และ terminal Action result ของแต่ละเที่ยว หากต้องดู ROS topics ให้ใช้คำสั่ง echo ด้านบนโดยเปลี่ยน setup เป็น local หยุดแต่ละ terminal ด้วย Ctrl+C

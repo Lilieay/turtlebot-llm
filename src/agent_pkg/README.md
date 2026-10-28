@@ -219,6 +219,23 @@ The bounded local cache records the last 256 command IDs at the moment a send is
 
 One model worker owns at most one call and keeps its slot until that call actually completes. The controller owns request state and polls model and Action futures from the single ROS executor without blocking subscriptions. Shutdown waits for model work before closing the provider client.
 
+## Subtitle ในระบบจริง
+
+คำสั่งรันจริงแยก Terminal อยู่ด้านบนของ [README หลัก](../../README.md) ใช้ `bash run_tailscale.sh subtitle` โดยไม่แก้สคริปต์เดิม ค่าเริ่มต้น `subtitle_mode=standard` สลับระหว่างรันหลัง `source setup_tailscale_ros.sh` ด้วย:
+
+```bash
+ros2 param set /subtitle_node subtitle_mode friendly
+ros2 param set /subtitle_node subtitle_mode standard
+```
+
+แต่ละคำสั่งเลือกหนึ่งโหมด ไม่ต้องรันทั้งคู่ ค่าไม่เก็บข้าม restart; เริ่มใหม่จะกลับ standard ส่วนการเปิดตรงใช้ `ros2 run agent_pkg subtitle_node --ros-args -p subtitle_mode:=friendly`
+
+Node อ่าน `/guide/user_request` เพื่อจับคู่ข้อความตาม session/request และอ่าน `/guide/intent_result` เพื่อแสดง CLARIFY/UNSUPPORTED ส่วน NAVIGATE เป็นเพียงผลตีความ ไม่ทำให้ subtitle อ้างว่าหุ่นเดินจนกว่าจะได้รับ NavigationState ยืนยัน โหมด friendly รอ Groq สำหรับคำคุยก่อนใช้ fallback เมื่อไม่ได้คำตอบ โหมด standard และสถานะนำทาง/ข้อผิดพลาดยังแสดง fallback ทันที
+
+ตัวเรียก Groq แยกจาก intent ใช้ `.env` เดิมและ `openai/gpt-oss-20b` โดยมี `reasoning_effort=low`, completion budget 1,024 tokens รวม reasoning, timeout 2 วินาทีและไม่ retry ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น จำกัดคำตอบที่สร้างไม่เกิน 80 ตัวอักษรและไม่ขึ้นบรรทัดใหม่ ขนาดหน้าจอยังทำให้ข้อความ wrap ได้
+
+Worker ไม่บล็อก ROS callbacks เก็บหนึ่งงานที่รันและหนึ่ง pending ล่าสุด ตรวจ generation ก่อนแทนข้อความ และไม่ต่อ deadline เดิม ผลมาช้าหรือถูกตัดกลางประโยคจะไม่ใช้ เว็บเก็บข้อความล่าสุดจนมีข้อความใหม่มาแทน แต่ ROS clear/TTL ยังคงเดิม เดโมนี้ไม่ใช้ VLM และไม่อ้างการหลบสิ่งกีดขวางหรือเปลี่ยนเส้นทาง
+
 ## ทดลอง subtitle_node
 
 `subtitle_node` รับ `/robot/navigation_state` และ `/vlm/scene` แล้วส่ง `ai_interfaces/msg/Subtitle` ที่ `/vr/subtitle` โดยเลือกแสดงครั้งละหนึ่งประโยคตามลำดับ fault, notice, navigation และ scene ที่ยังสด คำบรรยาย scene ใช้ข้อความจาก VLM ตรง ๆ และรอ navigation หรือ notice ที่กำลังแสดงให้ครบช่วงอ่าน ตัว node ทำงานแยกจาก `intent_node`
@@ -254,15 +271,15 @@ ros2 run agent_pkg subtitle_input_node
 ลองพิมพ์ตามนี้ทีละบรรทัด โดยส่งคำบรรยายต่อจากสถานะภายใน 10 วินาที
 
 ```text
-/nav NAVIGATING booth_09
+/nav NAVIGATING B
 เห็นคนอยู่ด้านหน้า
-/nav ARRIVED booth_09
+/nav ARRIVED B
 /nav RETURNING_HOME
 /nav HOME
 /old ภาพเก่าที่ไม่ควรนำมาแสดง
 ```
 
-จะเห็นข้อความเช่น `กำลังพาไปบูธวิทยาการคอมพิวเตอร์ครับ` ตามด้วยคำบรรยายภาพเมื่อข้อความ Robot จบ `/old` ส่งเวลาถ่ายภาพเก่าเพื่อทดลองการข้ามข้อมูลหมดอายุ ใช้ `/help` ดูคำสั่งและ `/quit` เพื่อออก ตัวส่งจำลองส่งข้อมูลแต่ละครั้งเพียงครั้งเดียว เมื่อหยุดส่งและข้อมูลหมดอายุ node จะส่งข้อความว่างกับ TTL ศูนย์เพื่อล้างซับ
+จะเห็นข้อความเช่น `กำลังพาไปจุด Bครับ` ตามด้วยคำบรรยายภาพเมื่อข้อความ Robot จบ `/old` ส่งเวลาถ่ายภาพเก่าเพื่อทดลองการข้ามข้อมูลหมดอายุ ใช้ `/help` ดูคำสั่งและ `/quit` เพื่อออก ตัวส่งจำลองส่งข้อมูลแต่ละครั้งเพียงครั้งเดียว เมื่อหยุดส่งและข้อมูลหมดอายุ node จะส่งข้อความว่างกับ TTL ศูนย์เพื่อล้างซับ
 
 แก้ประโยคได้ใน `catalog/subtitles.py` ชื่อบูธใช้ `catalog/destinations.py` เดิม ส่วน `SubtitleComposer` ใน `subtitle_logic/composer.py` เก็บสถานะล่าสุดและประวัติเหตุการณ์แยกกัน ตรวจอายุ เลือกข้อความเดียว และป้องกันการพูดซ้ำ ตัว node ดูแลการแปลง message กับการ publish เท่านั้น
 
@@ -279,13 +296,14 @@ ros2 run agent_pkg subtitle_input_node
 
 | ROS parameter | ค่าตั้งต้น | ความหมาย |
 | --- | --- | --- |
+| `subtitle_mode` | `standard` | เลือก `standard` หรือ `friendly` สลับระหว่างรันได้ |
 | `subtitle_navigation_freshness_sec` | 2.0 | อายุสูงสุดของสถานะ Robot |
 | `subtitle_scene_freshness_sec` | 10.0 | อายุสูงสุดนับจากเวลาถ่ายภาพ |
 | `subtitle_max_ttl_sec` | 3.0 | เวลาแสดงซับสูงสุดต่อข้อความ |
 
 TTL จริงจะสั้นลงตามอายุคงเหลือของแหล่งข้อมูลที่ใช้ และเป็นคนละเรื่องกับเวลา session ของ Backend เมื่อข้อมูลแหล่งหนึ่งเก่า จะใช้เฉพาะอีกแหล่งที่ยังสดได้ `generated_at` ของ VLM ไม่ได้ต่ออายุภาพเก่า ต้องปรับอายุภาพให้เหมาะกับความเร็ว VLM จริงตอนเชื่อมระบบ
 
-heartbeat ใช้ต่ออายุความสดของสถานะเท่านั้น ไม่ทำให้เหตุการณ์เดิมหรือ deadline ของ caption ยาวขึ้น เหตุการณ์ navigation, notice และ scene แสดงเป็นประโยคแยกกัน และ Backend ล้างเมื่อถึง `stamp + ttl` โดยไม่ต้องเปลี่ยน message contract
+heartbeat ใช้ต่ออายุความสดของสถานะเท่านั้น ไม่ทำให้เหตุการณ์เดิมหรือ deadline ของ caption ยาวขึ้น เหตุการณ์ navigation, notice และ scene แสดงเป็นประโยคแยกกัน และ Backend ล้างข้อมูลเมื่อถึง `stamp + ttl` โดยไม่เปลี่ยน message contract แต่เว็บเก็บข้อความล่าสุดไว้แสดงจนข้อความใหม่มาแทน
 
 ## Offline verification and evaluation
 
