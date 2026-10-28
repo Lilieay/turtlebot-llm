@@ -246,6 +246,10 @@ ros2 param set /subtitle_node subtitle_mode standard
 
 Node อ่าน `/guide/user_request` เพื่อจับคู่ข้อความตาม session/request และอ่าน `/guide/intent_result` เพื่อแสดง CLARIFY/UNSUPPORTED ส่วน NAVIGATE เป็นเพียงผลตีความ ไม่ทำให้ subtitle อ้างว่าหุ่นเดินจนกว่าจะได้รับ NavigationState ยืนยัน โหมด friendly รอ Groq สำหรับคำคุยก่อนใช้ fallback เมื่อไม่ได้คำตอบ โหมด standard และสถานะนำทาง/ข้อผิดพลาดยังแสดง fallback ทันที
 
+Fallback สำหรับ CLARIFY/UNSUPPORTED ใช้ข้อความที่กำหนดใน `catalog/subtitles.py` ไม่แสดง `IntentResult.message` ตรง ๆ โหมด friendly ใช้คำตอบขอให้ถามใหม่อย่างสุภาพเมื่อสร้างคำตอบไม่ได้ ตัวตรวจผล AI ปฏิเสธ placeholder ของ schema และคำปัดบทคุยว่าไม่เกี่ยวกับการนำทาง โดยไม่เปลี่ยนผล intent หรือความสามารถของหุ่น
+
+สถานะหุ่นรองรับเวลาต้นทางนำหน้าได้ตาม startup parameter `subtitle_navigation_clock_skew_sec` ค่าเริ่มต้น 0.6 วินาที ตั้ง 0.0 เพื่อใช้กฎไม่รับอนาคตแบบเดิม ค่านี้ใช้เฉพาะ NavigationState ยังเก็บ timestamp เดิมสำหรับ ordering และจำกัด display deadline ด้วยเวลาที่รับข้อความ จึงไม่เพิ่ม TTL ตาม clock skew ส่วน notice/scene ใช้กฎเวลาเดิม
+
 ตัวเรียก Groq แยกจาก intent ใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` ใน `.env` เดิมและ `openai/gpt-oss-20b` โดยมี `reasoning_effort=low`, completion budget 1,024 tokens รวม reasoning, timeout 2 วินาทีและไม่ retry ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น จำกัดคำตอบที่สร้างไม่เกิน 80 ตัวอักษรและไม่ขึ้นบรรทัดใหม่ ขนาดหน้าจอยังทำให้ข้อความ wrap ได้
 
 Worker ไม่บล็อก ROS callbacks เก็บหนึ่งงานที่รันและหนึ่ง pending ล่าสุด ตรวจ generation ก่อนแทนข้อความ และไม่ต่อ deadline เดิม ผลมาช้าหรือถูกตัดกลางประโยคจะไม่ใช้ เว็บเก็บข้อความล่าสุดจนมีข้อความใหม่มาแทน แต่ ROS clear/TTL ยังคงเดิม เดโมนี้ไม่ใช้ VLM และไม่อ้างการหลบสิ่งกีดขวางหรือเปลี่ยนเส้นทาง

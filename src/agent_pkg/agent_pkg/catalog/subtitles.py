@@ -1,4 +1,11 @@
-"""Editable Thai captions for every Robot navigation phase."""
+"""Editable Thai captions for dialogue and Robot navigation phases."""
+
+DIALOGUE_FALLBACK_MESSAGES = {
+    'CLARIFY': 'อยากให้ผมพาไปจุดไหนครับ เลือก A, B หรือ C ได้เลย',
+    'UNSUPPORTED': 'ผมยังทำแบบนั้นไม่ได้ครับ แต่พาไปจุด A, B หรือ C ได้',
+}
+
+FRIENDLY_DIALOGUE_FALLBACK = 'ขออภัยครับ ผมยังตอบเรื่องนี้ได้ไม่ดี ลองถามผมใหม่ได้นะครับ'
 
 REQUEST_FAILURE_MESSAGES = {
     'request_busy': 'กำลังประมวลผลคำสั่งก่อนหน้า กรุณารอสักครู่ครับ',

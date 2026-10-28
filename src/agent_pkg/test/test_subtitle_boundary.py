@@ -8,7 +8,9 @@ from threading import Event
 import pytest
 
 from agent_pkg.catalog import settings
-from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
+from agent_pkg.catalog.subtitles import (
+    DIALOGUE_FALLBACK_MESSAGES, FRIENDLY_DIALOGUE_FALLBACK, REQUEST_FAILURE_MESSAGES,
+)
 from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns
 from agent_pkg.subtitle_logic.composer import SubtitleComposer
 from agent_pkg.subtitle_logic.dialogue import MAX_INPUT_LENGTH, RequestContexts, WordingJob
@@ -112,6 +114,73 @@ def navigation(node, phase):
                    destination_id='B', request_id='r', error_code=0)
 
 
+@pytest.mark.parametrize('status,raw', [
+    (Message.CLARIFY, 'คำถามภาษาไทย'),
+    (Message.UNSUPPORTED, 'คำอธิบายภาษาไทย'),
+    (Message.UNSUPPORTED, 'คำถามนี้ไม่เกี่ยวกับการนำทาง'),
+    (Message.CLARIFY, 'ถึงจุด C แล้วครับ'),
+])
+@pytest.mark.parametrize('mode', ['standard', 'friendly'])
+def test_intent_diagnostic_text_never_becomes_dialogue_fallback(bridge, status, raw, mode):
+    node, _, _, started = bridge
+    node.parameters['subtitle_mode'].value = mode
+    node._on_user_request(Message(session_id='s', request_id='r', text='ไม่รู้ นายหิวมั้ย'))
+    node._on_intent_result(intent(node, status, text=raw))
+    assert started.wait(1)
+    if mode == 'friendly':
+        assert not node.captions
+        event = node.composer.wording_event(now_ns=node.now)
+        node._worker.take = lambda: (event, None)
+        node._on_timer()
+    assert len(node.captions) == 1
+    assert node.captions[0].text != raw
+    assert len(node.captions[0].text) <= 80
+    assert node.captions[0].request_id == 'r'
+    assert not any(word in node.captions[0].text for word in ('คำถามภาษาไทย', 'คำอธิบายภาษาไทย', 'ถึงจุด'))
+
+
+def test_friendly_failed_wording_does_not_refuse_ordinary_small_talk(bridge):
+    node, _, _, started = bridge
+    node.parameters['subtitle_mode'].value = 'friendly'
+    node._on_user_request(Message(session_id='s', request_id='r', text='นายชื่อไร'))
+    node._on_intent_result(intent(node, Message.UNSUPPORTED, text='คำถามนี้ไม่เกี่ยวกับการนำทาง'))
+    assert started.wait(1)
+    event = node.composer.wording_event(now_ns=node.now)
+    node._worker.take = lambda: (event, None)
+    node._on_timer()
+    assert 'ไม่เกี่ยวกับการนำทาง' not in node.captions[-1].text
+    assert 'ทำแบบนั้นไม่ได้' not in node.captions[-1].text
+
+
+@pytest.mark.parametrize('reply,expected', [
+    ('คำอธิบายภาษาไทย', FRIENDLY_DIALOGUE_FALLBACK),
+    ('คำถามนี้ไม่เกี่ยวกับการนำทาง', FRIENDLY_DIALOGUE_FALLBACK),
+    ('', FRIENDLY_DIALOGUE_FALLBACK),
+    (None, FRIENDLY_DIALOGUE_FALLBACK),
+    ('ผมชื่อ TurtleBot3 รุ่น Burger ครับ', 'ผมชื่อ TurtleBot3 รุ่น Burger ครับ'),
+    ('ผมยังเต้นไม่ได้ครับ', 'ผมยังเต้นไม่ได้ครับ'),
+])
+def test_real_wording_worker_falls_back_safely_or_keeps_valid_friendly_answer(bridge, reply, expected):
+    import time
+    node, model, _, _ = bridge
+
+    def complete(job):
+        if reply is None:
+            raise TimeoutError('offline provider failure')
+        return reply
+
+    model.complete = complete
+    node.parameters['subtitle_mode'].value = 'friendly'
+    node._on_user_request(Message(session_id='s', request_id='r', text='นายชื่อไร'))
+    node._on_intent_result(intent(node, Message.UNSUPPORTED, text='คำอธิบายภาษาไทย'))
+    deadline = time.monotonic() + 1
+    while not node.captions and time.monotonic() < deadline:
+        node._on_timer()
+        time.sleep(0.001)
+    assert [caption.text for caption in node.captions] == [expected]
+    assert node.captions[0].request_id == 'r'
+
+
 def test_robot_transition_ahead_by_observed_vm_skew_is_published(bridge):
     node, _, _, _ = bridge
     message = navigation(node, 'NAVIGATING')
@@ -138,7 +207,8 @@ def test_dialogue_fallback_immediate_without_user(bridge, status, text):
     node, model, _, started = bridge
     message = intent(node, status, text=text)
     node._on_intent_result(message)
-    assert node.captions[-1].text == text or (not text and node.captions[-1].text)
+    status_name = 'CLARIFY' if status == Message.CLARIFY else 'UNSUPPORTED'
+    assert node.captions[-1].text == DIALOGUE_FALLBACK_MESSAGES[status_name]
     assert started.wait(1)
     for _ in range(100):
         node._on_intent_result(message)
@@ -252,7 +322,7 @@ def test_friendly_compliment_uses_context_and_switch(bridge):
     assert not node.parameter_callback([SimpleNamespace(name='subtitle_mode', value='bad')]).successful
 
 
-@pytest.mark.parametrize('reply', ['ขอบคุณครับ จะให้ผมไปจุดไหนดีครับ', '', 'fallback'])
+@pytest.mark.parametrize('reply', ['ขอบคุณครับ จะให้ผมไปจุดไหนดีครับ', '', FRIENDLY_DIALOGUE_FALLBACK])
 def test_friendly_waits_then_emits_generated_or_failure_fallback(bridge, reply):
     node, model, release, started = bridge
     node.parameters['subtitle_mode'].value = 'friendly'
@@ -264,7 +334,7 @@ def test_friendly_waits_then_emits_generated_or_failure_fallback(bridge, reply):
     node._worker.take = lambda: (event, reply or None)
     node.now += 100_000_000
     node._on_timer()
-    assert [c.text for c in node.captions] == [reply or 'fallback']
+    assert [c.text for c in node.captions] == [reply or FRIENDLY_DIALOGUE_FALLBACK]
     assert node.captions[0].ttl.nanosec or node.captions[0].ttl.sec
 
 

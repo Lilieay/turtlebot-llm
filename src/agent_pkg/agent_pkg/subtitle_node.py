@@ -8,7 +8,9 @@ from agent_pkg.catalog.settings import (
     SUBTITLE_MAX_TTL_SEC, SUBTITLE_NAVIGATION_CLOCK_SKEW_SEC, SUBTITLE_NAVIGATION_FRESHNESS_SEC,
     SUBTITLE_SCENE_FRESHNESS_SEC, SUBTITLE_TOPIC, USER_REQUEST_TOPIC,
 )
-from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
+from agent_pkg.catalog.subtitles import (
+    DIALOGUE_FALLBACK_MESSAGES, FRIENDLY_DIALOGUE_FALLBACK, REQUEST_FAILURE_MESSAGES,
+)
 from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns
 from agent_pkg.subtitle_logic.composer import SubtitleComposer
 from agent_pkg.subtitle_logic.models import (
@@ -171,10 +173,9 @@ class SubtitleNode(Node):
             if text is None:
                 return
         else:
-            text = ' '.join(message.message.split())[:160]
-            if not text:
-                text = ('จะให้ผมไปจุด A, B หรือ C ครับ' if status == 'CLARIFY'
-                        else 'ผมยังทำแบบนั้นไม่ได้ครับ แต่ไปจุด A, B หรือ C ได้')
+            text = (FRIENDLY_DIALOGUE_FALLBACK
+                    if self._subtitle_mode == 'friendly' and status == 'UNSUPPORTED'
+                    else DIALOGUE_FALLBACK_MESSAGES[status])
         caption = self.composer.update_notice(RequestNotice(
             stamp_ns=stamp_ns, request_id=message.request_id, text=text,
             session_id=message.session_id, reason=status,

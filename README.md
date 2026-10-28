@@ -4,6 +4,19 @@
 
 ระบบ ROS 2 Jazzy สำหรับแปลคำสั่งภาษาไทยเป็นปลายทาง A/B/C ส่ง Action ให้ TurtleBot3 และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพ VLM ใช้ Ubuntu 24.04, Python 3.12 และ Bash
 
+## ชุดวันงาน: release-2026-10-28
+
+ใช้ `main` หรือ tag `release-2026-10-28` ของทั้ง LLM, Backend และ Unity ดู [รายการเปลี่ยนแปลงและผลตรวจ](docs/releases/2026-10-28.md)
+คำสั่งเปิดยังเป็นสาม Terminal เดิมด้านล่าง ไม่ต้องเพิ่ม VR node หรือใช้สคริปต์ตรวจชั่วคราวใน `/tmp`
+
+1. ให้ฝั่งหุ่นเปิด VM, Discovery Server และ Robot Bridge ก่อน รวมถึงบริการหุ่นเมื่อจะทดสอบเดิน VM ออนไลน์เพียงอย่างเดียวไม่ยืนยันว่า ROS พร้อม
+2. ตรวจ Tailscale ใน WSL แล้วเปิด Intent, Subtitle และ Backend อย่างละหนึ่งตัว
+3. เปิดหน้า Staff ยืนยัน PIN เลือก **Friendly** และรออ่านกลับสำเร็จ หากต้องการบุคลิกคุยแบบที่ทดสอบล่าสุด โหมดกลับเป็น Standard ทุกครั้งที่ restart Subtitle
+4. ให้ VR ต่อ `ws://<Backend-IP>:8000/ws/vr/subtitle` ช่องนี้เปิดพร้อม Backend ใช้ IP/port ที่แว่นเข้าถึงได้เอง ตาม [คู่มือ VR](https://github.com/charkpongpaksa/Open-House-Project/blob/main/VR-SUBTITLE-INTEGRATION.md)
+5. ตรวจคำทักทายและซับกับสถานะจริงก่อนเริ่มรับผู้เข้าชม หาก VM หลุดแล้วกลับมาแต่ node เดิมไม่เชื่อม ให้ตรวจและเปิด process เดิมใหม่เมื่อไม่มีงานนำทางค้าง อย่าเปิดซ้อนหรือส่ง Goal ที่ยังไม่ทราบผลซ้ำ
+
+Build ใหม่หลังอัปเดตโค้ดตามหัวข้อด้านล่าง ไม่ต้อง build ทุกครั้งที่เปิดวันงาน และไม่ต้อง rebuild ฝั่งหุ่นสำหรับ release นี้ เพราะ ROS interfaces ไม่เปลี่ยน
+
 ## รันผ่าน Tailscale กับ Robot จริง (วิธีใช้งานปัจจุบัน)
 
 ใช้ Tailscale ภายใน Ubuntu WSL ที่รัน ROS และปิด Tailscale ฝั่ง Windows ตามข้อจำกัดของ WSL VM ต้องอนุญาตให้เครื่อง LLM ติดต่อได้ทั้ง discovery และ DDS data ผ่าน Tailscale
@@ -14,7 +27,7 @@
 
 ### Google fallback เมื่อ Groq เต็มโควตา (เลือกเปิด)
 
-Branch `feat/google-model-fallback` เพิ่ม Google สำรองให้ intent/subtitle เฉพาะ Groq HTTP 429 ปิดเป็นค่าเริ่มต้น เปิดโดยเพิ่ม `GOOGLE_API_KEY` และ `GOOGLE_FALLBACK_ENABLED=true` ใน `.env` แล้วเปิดสอง node ใหม่ ใช้ `gemini-3.5-flash-lite` เน้นความเร็ว โดย Groq สองบัญชียังแยกกันตามเดิม
+ชุดนี้มี Google สำรองให้ intent/subtitle เฉพาะ Groq HTTP 429 ปิดเป็นค่าเริ่มต้น เปิดโดยเพิ่ม `GOOGLE_API_KEY` และ `GOOGLE_FALLBACK_ENABLED=true` ใน `.env` แล้วเปิดสอง node ใหม่ ใช้ `gemini-3.5-flash-lite` ตามค่าตั้งต้นในโค้ด โดย Groq สองบัญชียังแยกกันตามเดิม
 
 ดู [รายการ env ทั้งหมด วิธีทดสอบ Google และปิด fallback](docs/google_fallback.md) ก่อนเปิดใช้งาน API key และสิทธิ์โมเดลของ Google ต้องพร้อม ไม่ต้องแก้สคริปต์รันหรือฝั่งหุ่น
 
@@ -54,6 +67,8 @@ bash booth_web_controller/run_tailscale.sh
 
 ทั้งสามสคริปต์ใช้ Discovery Server `100.127.193.83:11811`, domain 30 และไฟล์ `~/.config/tb3/ros_profile.xml` เดียวกัน สคริปต์ตรวจ Tailscale IP ของ WSL ที่ assign อยู่จริงและใช้ UDP เฉพาะ IP นี้ พร้อม datagram 1200 bytes Intent launcher ใช้ `clock_skew_sec=0.6` ชั่วคราว เปลี่ยนได้ด้วย `TURTLEBOT_CLOCK_SKEW_SEC=0.15 bash ./run_tailscale.sh intent` ค่าเริ่มต้นของ node เมื่อเปิดตรงยังเป็น 0.15
 
+Subtitle ยอมรับ timestamp สถานะหุ่นที่นำหน้าเครื่องนี้ไม่เกิน 0.6 วินาทีผ่าน parameter `subtitle_navigation_clock_skew_sec` ตอนเริ่ม node เพื่อรองรับความคลาดเคลื่อนที่พบจริง โดยยังตรวจลำดับต้นทางและไม่ยืด TTL ของซับ
+
 ถ้า Discovery VM เปลี่ยน Tailscale IP ให้ส่ง IP ใหม่เป็น argument สุดท้ายของทั้งสามคำสั่ง หรือ export `TURTLEBOT_TAILSCALE_SERVER_IP` ค่าเดียวกันทุก terminal อย่าใช้ IP ของ Windows แทน VM
 
 ### เลือกโหมด subtitle โดยไม่แก้สคริปต์
@@ -70,6 +85,8 @@ ros2 param get /subtitle_node subtitle_mode --no-daemon --spin-time 3
 กลับโหมดเดิมด้วย `ros2 param set /subtitle_node subtitle_mode standard` ค่านี้ไม่เก็บข้ามการ restart node จึงสลับใหม่หลังเปิด subtitle แต่ละครั้ง ไม่ต้องแก้ `.env` หรือสคริปต์รัน
 
 ใน `friendly` คำคุย/คำถามรอ Groq ก่อน และใช้ fallback เมื่อ API ล้มเหลวหรือคำตอบไม่ผ่านกฎ ส่วนสถานะเดิน/ถึงแล้วและข้อผิดพลาดแสดงทันที การแต่งข้อความไม่เปลี่ยนผล intent หรือส่ง Goal เพิ่ม
+
+ข้อความ fallback มาจาก catalog ของ Subtitle แทนการคัดคำอธิบายจาก Intent ตรง ๆ และกรองคำตัวอย่างอย่าง “คำถามภาษาไทย”/“คำอธิบายภาษาไทย” จากผล AI โหมด friendly ใช้ข้อความขอให้ถามใหม่เมื่อสร้างคำตอบไม่ได้ ส่วนผล Intent เดิมยังใช้วินิจฉัยได้ตามปกติ
 
 เปิด <http://localhost:8000> หรือ <http://localhost:8000/staff> แล้วขอสิทธิ์ควบคุมก่อนส่งคำสั่ง บนมือถือใช้ HTTPS URL เดิมที่ส่งต่อ `/ws/status` ได้
 

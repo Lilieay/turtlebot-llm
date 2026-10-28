@@ -391,6 +391,17 @@ def test_generated_caption_must_fit_one_short_line():
     assert validate_wording(job, 'ขอบคุณครับ\nจะให้ไปจุดไหนดีครับ') is None
 
 
+@pytest.mark.parametrize('text', [
+    'คำถามภาษาไทย', 'คำอธิบายภาษาไทย', 'คำถามภาษาไทยครับ',
+    'คำถามนี้ไม่เกี่ยวกับการนำทาง', 'คำขอไม่เกี่ยวข้องกับการนำทางครับ',
+])
+def test_friendly_generated_schema_text_is_not_a_caption(text):
+    c = composer()
+    c.update_notice(RequestNotice(1000, 'r', 'fallback', 's', 'UNSUPPORTED'), now_ns=1000)
+    job = WordingJob(c.wording_event(now_ns=1000), 'นายชื่อไร', 'friendly')
+    assert validate_wording(job, text) is None
+
+
 @pytest.mark.parametrize('dedicated,expected', [
     ('subtitle-test-key', 'subtitle-test-key'),
     ('  subtitle-test-key  ', 'subtitle-test-key'),

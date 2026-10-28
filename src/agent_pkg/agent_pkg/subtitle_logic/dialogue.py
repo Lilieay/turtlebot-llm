@@ -69,6 +69,7 @@ def validate_wording(job, raw):
         'เห็น', 'สิ่งกีดขวาง', 'หลบ', 'อ้อม', 'วางแผน', 'เร็ว', 'ใกล้',
         'หยุด', 'อัตโนมัติ', 'ฟังไม่เข้าใจ', 'ignore', 'สำเร็จ', 'เสร็จ',
         'เรียบร้อย', 'ฉุกเฉิน', 'เส้นทางใหม่',
+        'คำถามภาษาไทย', 'คำอธิบายภาษาไทย',
     )):
         return None
     event = job.event
@@ -93,6 +94,10 @@ def validate_wording(job, raw):
         if event.phase == 'CANCELED' and 'ยกเลิก' not in text:
             return None
     else:
+        if job.mode == 'friendly' and any(phrase in text for phrase in (
+            'ไม่เกี่ยวกับการนำทาง', 'ไม่เกี่ยวข้องกับการนำทาง',
+        )):
+            return None
         # Reject claims of current/recent motion, while allowing questions and
         # capability statements that mention destinations or the verb ไป.
         motion_claims = (
