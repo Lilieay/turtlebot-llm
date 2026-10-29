@@ -25,7 +25,7 @@ class Case:
 
 def load_cases(split: str) -> tuple[Case, ...]:
     """Load a fixed split and reject invalid expected outcomes."""
-    if split not in {'development', 'held_out'}:
+    if split not in {'development', 'held_out', 'stations_abcd'}:
         raise ValueError('Unknown evaluation split')
     resource = files('agent_pkg.testing.evaluation').joinpath(f'{split}.json')
     payload = resource.read_text(encoding='utf-8')
@@ -78,7 +78,7 @@ def main():
     """Run a named split against Groq without saving result files."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        '--split', choices=('development', 'held_out'), required=True
+        '--split', choices=('development', 'held_out', 'stations_abcd'), required=True
     )
     parser.add_argument('--model', default=MODEL_NAME)
     args = parser.parse_args()

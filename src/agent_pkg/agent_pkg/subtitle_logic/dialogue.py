@@ -4,6 +4,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import re
 
+from agent_pkg.catalog.destinations import CATALOG, START_DESTINATION_ID
 from agent_pkg.intent_logic.interpreter import MAX_INPUT_LENGTH
 from agent_pkg.subtitle_logic.models import WordingEvent
 
@@ -73,9 +74,17 @@ def validate_wording(job, raw):
     )):
         return None
     event = job.event
-    destinations = set(re.findall(r'(?<![A-Za-z])[ABC](?![A-Za-z])', text, re.I))
+    destinations = set(re.findall(r'(?<![A-Za-z])[ABCD](?![A-Za-z])', text, re.I))
     destinations = {value.upper() for value in destinations}
     if event.kind == 'navigation':
+        if 'จุดเริ่มต้น' in text and event.destination_id != START_DESTINATION_ID:
+            return None
+        # Named zones must agree with the authoritative Robot ID as well.
+        for booth in CATALOG:
+            named_zone = any(alias.casefold() in text.casefold() for alias in booth.aliases
+                             if len(alias) > 2 and alias not in ('start', 'จุดเริ่มต้น', 'กลับจุดเริ่มต้น', 'กลับ start'))
+            if named_zone and booth.robot_id != event.destination_id:
+                return None
         if event.phase not in ('READY', 'NAVIGATING', 'ARRIVED', 'CANCELED'):
             return None
         if event.phase in ('NAVIGATING', 'ARRIVED'):

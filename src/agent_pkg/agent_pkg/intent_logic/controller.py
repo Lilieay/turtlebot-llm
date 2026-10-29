@@ -118,6 +118,11 @@ class IntentController:
             return
         if self._navigation is not None and state.stamp_ns <= self._navigation.stamp_ns:
             return
+        if self._navigation is None:
+            self._logger.info(
+                f'First fresh Robot state: phase={state.phase}, '
+                f'ready={state.ready_for_goal}, source_age_sec={age / 1e9:.3f}'
+            )
         self._navigation = state
         self._state_received_at = self._monotonic()
 
@@ -322,6 +327,12 @@ class IntentController:
             or self._now_ns() - state.stamp_ns > self._freshness_ns
             or self._monotonic() - self._state_received_at > self._freshness_ns / 1e9
         ):
+            source_age = (self._now_ns() - state.stamp_ns) / 1e9 if state else None
+            receive_age = self._monotonic() - self._state_received_at
+            self._logger.warning(
+                f'Dispatch blocked: robot_state_unknown; '
+                f'source_age_sec={source_age}, receive_age_sec={receive_age}'
+            )
             self._report_failure(active.request, 'robot_state_unknown')
             self._release()
             return

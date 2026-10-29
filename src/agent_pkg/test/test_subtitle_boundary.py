@@ -186,7 +186,7 @@ def test_robot_transition_ahead_by_observed_vm_skew_is_published(bridge):
     message = navigation(node, 'NAVIGATING')
     message.stamp.nanosec += 342_000_000
     node._on_navigation(message)
-    assert node.captions[-1].text == 'กำลังพาไปจุด Bครับ'
+    assert node.captions[-1].text == 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'
     assert timestamp_ns(node.captions[-1].stamp) == node.now
     assert timestamp_ns(node.captions[-1].ttl) <= 2 * NANOSECONDS
 
@@ -220,11 +220,11 @@ def test_blocked_model_does_not_block_callbacks_and_old_result_discarded(bridge)
     node, model, release, started = bridge
     node._on_intent_result(intent(node, Message.NAVIGATE))
     node._on_navigation(navigation(node, 'NAVIGATING'))
-    assert node.captions[-1].text == 'กำลังพาไปจุด Bครับ'
+    assert node.captions[-1].text == 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'
     assert started.wait(1)
     node.now += 10
     node._on_navigation(navigation(node, 'ARRIVED'))
-    assert node.captions[-1].text == 'ถึงจุด Bแล้วครับ'
+    assert node.captions[-1].text == 'ถึงจุด B (โซนการแพทย์)แล้วครับ'
     for _ in range(100):
         node._on_timer()
     release.set()
@@ -277,17 +277,17 @@ def test_new_request_invalidates_visible_navigation_without_resubmission(bridge)
     assert node._worker._pending is None
 
 
-@pytest.mark.parametrize('text,expected', [
-    ('กลับจุดเริ่มต้น', 'กลับถึงจุดเริ่มต้นแล้วครับ'),
-    ('กลับ start', 'กลับถึงจุดเริ่มต้นแล้วครับ'),
-    ('ไม่กลับจุดเริ่มต้น ไปจุด A', 'ถึงจุด Aแล้วครับ'),
+@pytest.mark.parametrize('text,destination,expected', [
+    ('กลับจุดเริ่มต้น', 'D', 'กลับถึงจุด D (ศูนย์บัญชาการ) จุดเริ่มต้นแล้วครับ'),
+    ('กลับ start', 'D', 'กลับถึงจุด D (ศูนย์บัญชาการ) จุดเริ่มต้นแล้วครับ'),
+    ('ไม่กลับจุดเริ่มต้น ไปจุด A', 'A', 'ถึงจุด A (โซนกู้ภัย)แล้วครับ'),
 ])
-def test_return_start_is_based_on_exact_context_and_explicit_text(bridge, text, expected):
+def test_return_start_is_based_on_exact_context_and_explicit_text(bridge, text, destination, expected):
     node, _, _, _ = bridge
     node._on_user_request(Message(session_id='s', request_id='r', text=text))
-    node._on_intent_result(intent(node, Message.NAVIGATE, destination='A'))
+    node._on_intent_result(intent(node, Message.NAVIGATE, destination=destination))
     message = navigation(node, 'ARRIVED')
-    message.destination_id = 'A'
+    message.destination_id = destination
     node._on_navigation(message)
     assert node.captions[-1].text == expected
 
@@ -352,8 +352,8 @@ def test_friendly_navigation_fallback_preempts_waiting_chat_without_waiting_for_
     node._on_user_request(Message(session_id='s', request_id='r', text='ไปจุด B'))
     node._on_intent_result(intent(node, Message.NAVIGATE))
     node._on_navigation(navigation(node, 'NAVIGATING'))
-    assert node.captions[-1].text == 'กำลังพาไปจุด Bครับ'
+    assert node.captions[-1].text == 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'
     assert node.captions[-1].request_id == 'r'
     node._worker.take = lambda: (old_event, 'old generated')
     node._on_timer()
-    assert node.captions[-1].text == 'กำลังพาไปจุด Bครับ'
+    assert node.captions[-1].text == 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'

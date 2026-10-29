@@ -94,6 +94,7 @@ class IntentNode(Node):
             return
         self._closed = True
         self._timer.cancel()
+        self.inputs.close()
         try:
             self.controller.close()
         finally:

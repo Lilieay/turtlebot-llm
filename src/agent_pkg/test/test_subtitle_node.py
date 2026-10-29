@@ -114,7 +114,7 @@ def test_actual_messages_select_one_caption_and_clear(ros_subtitles):
     assert sender.publish_navigation('NAVIGATING', 'A')
     spin_until(executor, lambda: len(captions) == 2 and len(states) == 1)
     navigation = captions[-1]
-    assert navigation.text == 'กำลังพาไปจุด Aครับ'
+    assert navigation.text == 'กำลังพาไปจุด A (โซนกู้ภัย)ครับ'
     assert navigation.request_id == states[-1].request_id
     assert navigation.observation_id == ''
     expiry_ns = timestamp_ns(navigation.stamp) + timestamp_ns(navigation.ttl)
@@ -160,8 +160,8 @@ def test_actual_messages_select_one_caption_and_clear(ros_subtitles):
 
 def test_robot_clock_skew_navigation_and_arrival_reach_ros_subscriber(ros_subtitles):
     executor, bridge, sender, captions, _, _ = ros_subtitles
-    for phase, expected in [('NAVIGATING', 'กำลังพาไปจุด Bครับ'),
-                            ('ARRIVED', 'ถึงจุด Bแล้วครับ')]:
+    for phase, expected in [('NAVIGATING', 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'),
+                            ('ARRIVED', 'ถึงจุด B (โซนการแพทย์)แล้วครับ')]:
         message = NavigationState()
         source = sender.get_clock().now().nanoseconds + 342_000_000
         message.stamp.sec, message.stamp.nanosec = divmod(source, NANOSECONDS)

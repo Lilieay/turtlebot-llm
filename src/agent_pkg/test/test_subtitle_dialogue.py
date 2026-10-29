@@ -42,11 +42,11 @@ def test_mapping_and_original_deadline(destination):
 
 def test_return_start_requires_explicit_correlated_context():
     c = composer()
-    result = c.update_navigation(NavigationSnapshot(1000, 'ARRIVED', 'A', 'r',
+    result = c.update_navigation(NavigationSnapshot(1000, 'ARRIVED', 'D', 'r',
                                                    return_to_start=True), now_ns=1000)
-    assert result.text == 'กลับถึงจุดเริ่มต้นแล้วครับ'
+    assert result.text == 'กลับถึงจุด D (ศูนย์บัญชาการ) จุดเริ่มต้นแล้วครับ'
     _, ordinary, _ = nav_job('ARRIVED', 'A')
-    assert ordinary.text == 'ถึงจุด Aแล้วครับ'
+    assert ordinary.text == 'ถึงจุด A (โซนกู้ภัย)แล้วครับ'
 
 
 @pytest.mark.parametrize('phase', ['ARRIVED', 'CANCELED', 'FAILED'])
@@ -70,7 +70,7 @@ def test_other_invalidations(change):
 def test_terminal_supersedes_dialogue_for_same_request():
     c, _, _ = nav_job()
     c.update_notice(RequestNotice(1010, 'r', 'ไปไหนครับ', reason='CLARIFY'), now_ns=1010)
-    assert c.update_navigation(NavigationSnapshot(1020, 'ARRIVED', 'B', 'r'), now_ns=1020).text == 'ถึงจุด Bแล้วครับ'
+    assert c.update_navigation(NavigationSnapshot(1020, 'ARRIVED', 'B', 'r'), now_ns=1020).text == 'ถึงจุด B (โซนการแพทย์)แล้วครับ'
 
 
 def test_heartbeats_and_duplicate_notices_keep_generation_and_deadline():

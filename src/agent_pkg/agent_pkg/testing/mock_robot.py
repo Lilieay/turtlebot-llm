@@ -57,7 +57,7 @@ class MockRobot(Node):
         self._timer = self.create_timer(0.1, self.tick)
         self.get_logger().warning(
             f'Mock Robot on {NAVIGATE_ACTION}. '
-            'A/B/C only; ARRIVED allows the next goal when ready.'
+            'A/B/C/D only; ARRIVED allows the next goal when ready.'
         )
 
     def accept_goal(self, goal):

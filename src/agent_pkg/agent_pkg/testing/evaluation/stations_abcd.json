@@ -1,0 +1,91 @@
+[
+  {
+    "text": "พาไปโซนกู้ภัย",
+    "kind": "navigate",
+    "destination": "A"
+  },
+  {
+    "text": "take me to rescue zone",
+    "kind": "navigate",
+    "destination": "A"
+  },
+  {
+    "text": "พาไปโซนการแพทย์",
+    "kind": "navigate",
+    "destination": "B"
+  },
+  {
+    "text": "take me to medical aid",
+    "kind": "navigate",
+    "destination": "B"
+  },
+  {
+    "text": "พาไปโซนส่งเสบียง",
+    "kind": "navigate",
+    "destination": "C"
+  },
+  {
+    "text": "take me to supply drop-off",
+    "kind": "navigate",
+    "destination": "C"
+  },
+  {
+    "text": "พาไปศูนย์บัญชาการ",
+    "kind": "navigate",
+    "destination": "D"
+  },
+  {
+    "text": "take me to mission control",
+    "kind": "navigate",
+    "destination": "D"
+  },
+  {
+    "text": "ไปจุด D",
+    "kind": "navigate",
+    "destination": "D"
+  },
+  {
+    "text": "พาไปจุดดี",
+    "kind": "navigate",
+    "destination": "D"
+  },
+  {
+    "text": "กลับจุดเริ่มต้น",
+    "kind": "navigate",
+    "destination": "D"
+  },
+  {
+    "text": "กลับศูนย์บัญชาการ",
+    "kind": "navigate",
+    "destination": "D"
+  },
+  {
+    "text": "ไม่ไปโซนการแพทย์ ไปศูนย์บัญชาการแทน",
+    "kind": "navigate",
+    "destination": "D"
+  },
+  {
+    "text": "ไปโซนกู้ภัยกับโซนการแพทย์",
+    "kind": "clarify"
+  },
+  {
+    "text": "ไปที่ไหนก็ได้",
+    "kind": "clarify"
+  },
+  {
+    "text": "สวัสดี",
+    "kind": "unsupported"
+  },
+  {
+    "text": "ดีมากเลย",
+    "kind": "unsupported"
+  },
+  {
+    "text": "ศูนย์บัญชาการคืออะไร",
+    "kind": "unsupported"
+  },
+  {
+    "text": "ช่วยยกกล่องเสบียงให้หน่อย",
+    "kind": "unsupported"
+  }
+]

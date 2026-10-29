@@ -2,7 +2,42 @@
 
 การเชื่อมหุ่นจริงปัจจุบันใช้ **Tailscale** คำสั่ง intent, subtitle และ Backend อยู่ด้านบนของเอกสารนี้ คำสั่ง LAN เป็นทางเลือกสำหรับเครือข่ายภายใน
 
-ระบบ ROS 2 Jazzy สำหรับแปลคำสั่งภาษาไทยเป็นปลายทาง A/B/C ส่ง Action ให้ TurtleBot3 และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพ VLM ใช้ Ubuntu 24.04, Python 3.12 และ Bash
+ระบบ ROS 2 Jazzy สำหรับแปลคำสั่งภาษาไทยเป็นปลายทาง A/B/C/D ส่ง Action ให้ TurtleBot3 และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพ VLM ใช้ Ubuntu 24.04, Python 3.12 และ Bash
+
+
+## จุดหมาย ABCD และชื่อบนป้าย (29 ตุลาคม 2026)
+
+| ID | ชื่อบนป้าย | ภาษาอังกฤษ | ตำแหน่งตาม handoff |
+| --- | --- | --- | --- |
+| A | โซนกู้ภัย | RESCUE ZONE / SEARCH & RESCUE | มุมล่างซ้าย |
+| B | โซนการแพทย์ | MEDICAL ZONE / MEDICAL AID | มุมบนซ้าย |
+| C | โซนส่งเสบียง | SUPPLY ZONE / SUPPLY DROP-OFF | มุมบนขวา |
+| D | ศูนย์บัญชาการ | COMMAND CENTER / MISSION CONTROL | มุมล่างขวา |
+
+สั่งได้ด้วย ID, เสียงอ่านตัวอักษร และชื่อโซน เช่น "ไปจุดดี", "พาไปโซนการแพทย์", "go to mission control" คำคุย "สวัสดี" และ "ดีมาก" ไม่ใช่คำสั่งไป D
+
+`start`, "กลับจุดเริ่มต้น", Staff Return และ Auto-return หมายถึง **D ศูนย์บัญชาการมุมล่างขวา** ส่วน "ไปจุด A" ยังหมายถึงโซนกู้ภัย พิกัด A/B/C เปลี่ยนจากชุดเดิมด้วย ห้ามเก็บพิกัดใน LLM ให้ Robot Bridge แปลง ID เป็นพิกัดตาม handoff
+
+Action `/guide/navigate`, `GuideToDestination` และ message เดิมไม่เปลี่ยน schema เพิ่ม D เป็นค่าของ string `destination_id` จึง build เฉพาะ `agent_pkg` สำหรับการเปลี่ยน ABCD นี้ แล้วเปิด Backend/Intent/Subtitle ใหม่เพื่อโหลดรายการและ prompt ใหม่ หากยังไม่เคย build `IntentDispatch` ให้ทำตามขั้นตอนติดตั้ง interface ของ Staff ก่อน
+
+ก่อนเดินจริง ให้ทีม Robot ยืนยันว่า deploy/build บน Pi สำเร็จแล้ว และตรวจแบบอ่านอย่างเดียว:
+
+```bash
+ros2 param get /robot_bridge_node valid_destinations
+```
+
+ต้องมี A B C D การแก้ source ใน VM ไม่ยืนยันว่า Pi ใช้แล้ว Handoff ระบุว่ายังไม่ได้ทดลองหุ่นเดินจริง ชุดสนามจริงมีขนาด 2×2 เมตร ส่วน `size_m=[3.2,3.5]` เป็นขอบ grid ของภาพ map ห้ามใช้ย่อ/ขยายพิกัดหุ่นหรือเป้าหมาย
+
+อ้างอิง `README_LLM_ABCD_TH.md`, `arena_metadata.json` ใน `vr_handoff_20261029_abcd` และภาพป้าย `S__22085635_0.jpg` ถึง `S__22085638_0.jpg` ในโฟลเดอร์ `pic`
+
+ชุดตรวจคำพูดแบบ inference-only ไม่ส่ง ROS Goal:
+
+```bash
+python -m agent_pkg.testing.intent_evaluation --split stations_abcd
+```
+
+คำสั่งนี้เรียก provider จริงและใช้ quota ใช้เฉพาะเมื่อต้องการตรวจ prompt กับโมเดลจริง ส่วน unit/integration tests ใช้ fake inference และ MockRobot ใน ROS domain แยกจากหุ่นจริง
+
 
 ## ชุดวันงาน: release-2026-10-28
 
@@ -243,9 +278,9 @@ flowchart LR
 
 ### กติกา intent และ Robot
 
-ปลายทาง Robot ใช้ `A`, `B`, `C` คำว่า "กลับจุดเริ่มต้น" หรือ "กลับ start" จากผู้ใช้ตีความเป็น A ส่วน Staff/Auto-return ต้องตั้ง `START_BOOTH_ID=A` ใน Backend เช่นกัน พิกัดและทิศหันของแต่ละจุดอยู่ฝั่ง Robot
+ปลายทาง Robot ใช้ `A`, `B`, `C`, `D` คำว่า "กลับจุดเริ่มต้น" หรือ "กลับ start" จากผู้ใช้ตีความเป็น D ส่วน Staff/Auto-return ต้องตั้ง `START_BOOTH_ID=D` ใน Backend เช่นกัน พิกัดและทิศหันของแต่ละจุดอยู่ฝั่ง Robot
 
-ลำดับหลักคือ `READY` → `NAVIGATING` → `ARRIVED` การกลับ A ใช้ลำดับเดียวกัน ไม่ต้องรอ HOME ระหว่างจุด หลัง Action เดิมจบ intent ต้องได้รับสถานะที่มี source timestamp ใหม่กว่าเวลาปล่อยงานเดิม พร้อม `ready_for_goal=true` และ `error_code=0` ก่อนส่งงานถัดไป ค่า freshness เริ่มต้น 2 วินาที
+ลำดับหลักคือ `READY` → `NAVIGATING` → `ARRIVED` การกลับ D ใช้ลำดับเดียวกัน ไม่ต้องรอ HOME ระหว่างจุด หลัง Action เดิมจบ intent ต้องได้รับสถานะที่มี source timestamp ใหม่กว่าเวลาปล่อยงานเดิม พร้อม `ready_for_goal=true` และ `error_code=0` ก่อนส่งงานถัดไป ค่า freshness เริ่มต้น 2 วินาที
 
 `/guide/intent_result` รายงานการตีความ ผล NAVIGATE ยังไม่ยืนยันว่า Robot รับ goal หรือเคลื่อนที่ ต้องดู Action result และ NavigationState ร่วมกัน หากผล Action ยังไม่แน่นอน controller จะไม่ส่งงานซ้ำเอง
 
@@ -269,7 +304,7 @@ Scene รอข้อความสำคัญกว่า เก็บเฉ�
 
 Subtitle ใช้ตัวเรียก Groq แยกจาก intent โดยใช้เฉพาะ `GROQ_SUBTITLE_API_KEY` เพื่อแยกโควตาจาก intent โมเดล `openai/gpt-oss-20b`, reasoning `low`, completion budget 1,024 tokens (รวม reasoning), timeout 2 วินาทีและไม่ retry คำตอบที่สร้างจำกัดหนึ่งประโยค/หนึ่งบรรทัด ไม่เกิน 80 ตัวอักษร; หน้าจอแคบยังอาจตัดบรรทัดได้ ตัวตนคือ TurtleBot3 รุ่น Burger ยังไม่มีชื่อเล่น ใช้ worker เดียวและ pending ล่าสุดหนึ่งงาน ผลที่เก่ากว่าสถานะปัจจุบันถูกทิ้ง
 
-เดโมนี้ใช้ปลายทาง A/B/C ไม่มีภาพกล้องหรือ VLM จึงไม่อ้างว่าเห็นสิ่งกีดขวางหรือกำลังเปลี่ยนเส้นทาง ความสามารถ VLM ในเอกสารเป็นตัวเลือกสำหรับอนาคต
+เดโมนี้ใช้ปลายทาง A/B/C/D ไม่มีภาพกล้องหรือ VLM จึงไม่อ้างว่าเห็นสิ่งกีดขวางหรือกำลังเปลี่ยนเส้นทาง ความสามารถ VLM ในเอกสารเป็นตัวเลือกสำหรับอนาคต
 
 รายละเอียดอยู่ใน [agent_pkg](src/agent_pkg/README.md), [ai_interfaces](src/ai_interfaces/README.md) และ [VLM](src/vlm_pkg/README.md)
 
@@ -334,7 +369,7 @@ cp -n .env.example .env
 nano .env
 ```
 
-ตั้ง API key ของ Backend, Staff PIN และ `START_BOOTH_ID=A` ใน `.env` ของ Backend แยกจาก `.env` ฝั่ง LLM ไม่ commit API key
+ตั้ง API key ของ Backend, Staff PIN และ `START_BOOTH_ID=D` ใน `.env` ของ Backend แยกจาก `.env` ฝั่ง LLM ไม่ commit API key
 
 ## เลือก ROS profile
 
@@ -350,7 +385,7 @@ nano .env
 
 ## ทางเลือก: รัน Robot ผ่าน LAN แยกแต่ละ terminal
 
-ให้ฝั่ง Robot เปิด Discovery Server, Robot Bridge และ Nav2 พร้อม map จุด A/B/C ก่อน คำสั่งเปิดบริการเหล่านี้อยู่ในโปรเจกต์ Robot ไม่เปิด `mock_robot` ซ้อนใน domain ของหุ่นจริง
+ให้ฝั่ง Robot เปิด Discovery Server, Robot Bridge และ Nav2 พร้อม map จุด A/B/C/D ก่อน คำสั่งเปิดบริการเหล่านี้อยู่ในโปรเจกต์ Robot ไม่เปิด `mock_robot` ซ้อนใน domain ของหุ่นจริง
 
 ตัวอย่างใช้ IP `10.202.238.194` ให้เปลี่ยนเป็น IP ปัจจุบันของ Robot VM ในทุก terminal
 
@@ -400,6 +435,44 @@ ros2 topic echo /robot/navigation_state ai_interfaces/msg/NavigationState \
 ```
 
 ตรวจว่า `stamp` อัปเดตต่อเนื่อง การรับสถานะค้างจาก TRANSIENT_LOCAL เพียงครั้งเดียวไม่ยืนยันว่า heartbeat ยังทำงาน
+
+ถ้า Backend ได้ `READY` ใหม่ แต่ Intent ตอบ `robot_state_unknown` ให้ดู log
+`source_age_sec` และ `receive_age_sec` ของ Intent ด้วย เพราะเป็นคนละ subscription กัน
+Intent จะสร้าง reader ของ `/robot/navigation_state` ใหม่เมื่อไม่มีข้อความเข้า 5 วินาที
+และเว้นการลองใหม่อย่างน้อย 10 วินาที โดยไม่รีสตาร์ท process หรือทิ้ง Action ที่ติดตามอยู่
+ระหว่างขาดข้อมูลยังไม่ส่ง Goal จนกว่าจะรับสถานะที่มี source timestamp สดจริง
+log `Navigation subscription receiving again` ยืนยันเพียงว่าข้อมูลกลับเข้า reader แล้ว
+ส่วน `First fresh Robot state` ยืนยันการรับสถานะสดครั้งแรกของ controller
+หากข้อมูลเข้าต่อเนื่องแต่ timestamp ล้ำหน้า ให้ซิงก์เวลาทั้ง Windows/WSL และฝั่งหุ่นก่อน
+อย่าเพิ่ม freshness หรือ clock skew เพื่อข้ามการตรวจสถานะ
+
+### หน้าเว็บขึ้น READY แต่สั่งไม่ได้
+
+เปิดหน้า Staff แล้วดูทั้งสถานะ Robot และ log ของ Intent เพราะ Backend กับ Intent รับ heartbeat คนละ subscription
+
+| อาการ | วิธีตรวจและแก้ |
+| --- | --- |
+| `robot_state_unknown` และอายุข้อมูลสูง | รอ reader เชื่อมกลับประมาณ 10–20 วินาที ดู log `Navigation subscription receiving again` แล้วลองใหม่เมื่อสถานะสด |
+| Backend รับข้อมูลสด แต่ Intent ยังไม่ได้ข้อมูล | หากยังไม่ฟื้น ให้ตรวจว่าหุ่นหยุดและไม่มีงานนำทางค้าง แล้วกด Restart Intent ใน Staff การรีสตาร์ทระหว่างนำทางทำให้สูญเสียการติดตาม Action เดิม |
+| Backend และ Intent ไม่มี heartbeat ใหม่ทั้งคู่ | ตรวจ process `robot_bridge`, หุ่น, VM, Tailscale และ ROS discovery |
+| `robot_busy` | รอ Action เดิมจบและได้รับ heartbeat พร้อมรับงานใหม่ก่อนสั่งต่อ |
+| timestamp ของหุ่นล้ำหน้าเวลารับเกิน `clock_skew_sec` | เทียบเวลากับ NTP แล้วซิงก์เครื่องที่คลาดเคลื่อน รวมถึง Windows host เมื่อใช้ WSL |
+
+หาก Windows คลาดเคลื่อน ให้เปิด PowerShell แบบ Administrator แล้วรัน:
+
+```powershell
+w32tm /resync /rediscover
+w32tm /query /status
+```
+
+จากนั้นตรวจใน WSL ด้วย `timedatectl status` และตรวจ timestamp ที่รับจากหุ่นอีกครั้ง
+หากเปิด NTP ใน WSL อยู่ ใช้ `timedatectl timesync-status` ดูค่า offset ด้วย
+อย่าตัดสินจาก `System clock synchronized: yes` หรือข้อความ READY บนเว็บเพียงอย่างเดียว
+หาก resync ไม่สำเร็จ ให้แก้การเข้าถึง time server ก่อนเพิ่มค่า tolerance
+
+รอบตรวจ 29 ตุลาคม 2026 พบทั้งเวลาเครื่องคลาดเคลื่อนประมาณ 1.1 วินาทีและ reader ของ Intent ค้าง
+การสร้าง reader ใหม่ช่วยกู้การรับข้อมูลกลับมา แต่ยังไม่ได้ยืนยันสาเหตุลึกของ ROS/DDS ที่ทำให้ reader เดิมหยุดรับ
+หลังแก้ ยืนยัน A และ B จบสำเร็จ และส่งคำสั่ง D ต่อได้ใน Intent process เดิม
 
 ### Terminal 6: ดูผล intent
 
@@ -485,7 +558,7 @@ source install-colcon/setup.bash
 python3 -c 'import agent_pkg.intent_logic.policy as p; from agent_pkg.catalog.destinations import DESTINATION_IDS; print(p.__file__); print(DESTINATION_IDS)'
 ```
 
-Path ต้องชี้แพ็กเกจที่ติดตั้งใน install-colcon และ catalog ต้องมี A/B/C หยุดและเปิด Python node ใหม่หลัง build เพราะ process เดิมยังถือโมดูลเก่าในหน่วยความจำ
+Path ต้องชี้แพ็กเกจที่ติดตั้งใน install-colcon และ catalog ต้องมี A/B/C/D หยุดและเปิด Python node ใหม่หลัง build เพราะ process เดิมยังถือโมดูลเก่าในหน่วยความจำ
 
 ### หา hostname ของ Robot ไม่เจอ หรือเปลี่ยนเครือข่ายแล้วต่อไม่ได้
 
@@ -664,4 +737,4 @@ ROS_PROFILE=local USE_MOCK_ROS2=false HOST=0.0.0.0 PORT=8000 bash ./run_booth.sh
 
 `USE_MOCK_ROS2=false` ใช้ ROS จริงกับ mock Robot ที่รันแยก หากตั้ง true จะใช้ standalone simulation ภายใน Backend และไม่ผ่าน intent/subtitle ใน terminal อื่น
 
-ทดลองส่ง A, B, C จากเว็บ ตรวจ request ID และ terminal Action result ของแต่ละเที่ยว หากต้องดู ROS topics ให้ใช้คำสั่ง echo ด้านบนโดยเปลี่ยน setup เป็น local หยุดแต่ละ terminal ด้วย Ctrl+C
+ทดลองส่ง A, B, C, D จากเว็บ ตรวจ request ID และ terminal Action result ของแต่ละเที่ยว หากต้องดู ROS topics ให้ใช้คำสั่ง echo ด้านบนโดยเปลี่ยน setup เป็น local หยุดแต่ละ terminal ด้วย Ctrl+C

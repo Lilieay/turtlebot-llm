@@ -44,7 +44,7 @@ Google ใช้โควตาร่วมกันจริง การเว
 - Google HTTP 429: พัก Google ใน process นั้น ไม่ retry หรือสลับกลับ Groq ของอีกบัญชี
 - Google คีย์ผิด/ไม่สำเร็จ/ถูก safety block/คำตอบถูกตัด: ไม่ retry intent รายงาน failure; subtitle ใช้ข้อความสำรอง
 - แต่ละคำขอใช้ deadline เดียว Google ได้เฉพาะเวลาที่เหลือจาก Groq ไม่เริ่มงานใหม่เมื่อหมดงบ และทิ้งผลที่เลย deadline Google HTTP request มี async timeout ครอบทั้ง call
-- Intent ใช้ prompt และตัวตรวจ JSON/ปลายทาง A/B/C เดิม ส่วน subtitle ใช้ตัวตรวจข้อความและ generation/TTL เดิม ไม่ต่ออายุซับเพื่อรอ fallback และไม่รับประกันว่าคำตอบจะทันก่อนซับหมดอายุ
+- Intent ใช้ prompt และตัวตรวจ JSON/ปลายทาง A/B/C/D เดิม ส่วน subtitle ใช้ตัวตรวจข้อความและ generation/TTL เดิม ไม่ต่ออายุซับเพื่อรอ fallback และไม่รับประกันว่าคำตอบจะทันก่อนซับหมดอายุ
 - สลับเฉพาะข้อความจากโมเดล ก่อนการ dispatch; ไม่เปลี่ยน controller หรือส่ง Goal ซ้ำ เมื่อ Action ไม่แน่นอนยังใช้กติกาเดิม
 
 หากไม่ตั้ง `GROQ_SUBTITLE_API_KEY` subtitle จะไม่เรียก API ใด ๆ แม้เปิด Google fallback; ฟีเจอร์นี้สำรองเมื่อ Groq เต็มโควตา ไม่ใช่การเลือก Google เป็นตัวหลัก

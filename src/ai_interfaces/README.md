@@ -92,7 +92,7 @@ error_code: 0
 error_msg: ""
 ```
 
-`phase` ใช้ `NOT_READY`, `READY`, `NAVIGATING`, `ARRIVED`, `RETURNING_HOME`, `HOME`, `CANCELED`, `FAILED`, `UNKNOWN` ตามสถานะจริง Robot Bridge A/B/C ใช้ `READY`, `NAVIGATING`, `ARRIVED` เป็นลำดับหลัก งานถัดไปต้องรอ `ready_for_goal: true` และสถานะใหม่หลัง Action เดิมจบ การกลับ A จบด้วย ARRIVED เช่นกัน ส่วน HOME และ RETURNING_HOME คงไว้สำหรับผู้ส่งเดิม
+`phase` ใช้ `NOT_READY`, `READY`, `NAVIGATING`, `ARRIVED`, `RETURNING_HOME`, `HOME`, `CANCELED`, `FAILED`, `UNKNOWN` ตามสถานะจริง Robot Bridge A/B/C/D ใช้ `READY`, `NAVIGATING`, `ARRIVED` เป็นลำดับหลัก งานถัดไปต้องรอ `ready_for_goal: true` และสถานะใหม่หลัง Action เดิมจบ การกลับ A จบด้วย ARRIVED เช่นกัน ส่วน HOME และ RETURNING_HOME คงไว้สำหรับผู้ส่งเดิม
 
 ### SceneObservation.msg
 
@@ -131,7 +131,7 @@ ttl: {sec: 0, nanosec: 0}
 
 ### GuideToDestination.action
 
-Robot เก็บพิกัดและแปลง `destination_id` ไปเรียก Nav2 ใช้ `A`, `B`, `C` เท่านั้น การกลับจุดเริ่มต้นส่ง `A` เช่นเดียวกับการนำทางทั่วไป ตัวอย่างเรียง Goal, Result, Feedback ตามไฟล์ โดย Result กับ Feedback เป็นข้อมูลคนละช่วงของงาน
+Robot เก็บพิกัดและแปลง `destination_id` ไปเรียก Nav2 ใช้ `A`, `B`, `C`, `D` เท่านั้น การกลับจุดเริ่มต้นส่ง `D` เช่นเดียวกับการนำทางทั่วไป ตัวอย่างเรียง Goal, Result, Feedback ตามไฟล์ โดย Result กับ Feedback เป็นข้อมูลคนละช่วงของงาน
 
 ```yaml
 # Goal: intent_node ส่งให้ Robot

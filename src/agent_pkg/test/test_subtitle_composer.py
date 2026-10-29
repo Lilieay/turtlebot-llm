@@ -40,7 +40,7 @@ def test_clock_skew_keeps_source_order_and_rejects_unbounded_future():
     assert c.update_navigation(NavigationSnapshot(1062, 'FAILED', 'B', 'trip'),
                                now_ns=1001) is None
     assert c.update_navigation(NavigationSnapshot(1061, 'ARRIVED', 'B', 'trip'),
-                               now_ns=1001).text == 'ถึงจุด Bแล้วครับ'
+                               now_ns=1001).text == 'ถึงจุด B (โซนการแพทย์)แล้วครับ'
 
 
 def test_robot_clock_tolerance_does_not_accept_future_dialogue_or_scene():
@@ -59,7 +59,7 @@ def test_future_robot_heartbeat_does_not_extend_caption_or_replay_on_arrival():
                                now_ns=1050) is None
     assert c.tick(now_ns=1100).text == ''
     assert c.update_navigation(NavigationSnapshot(1135, 'ARRIVED', 'B', 'trip'),
-                               now_ns=1101).text == 'ถึงจุด Bแล้วครับ'
+                               now_ns=1101).text == 'ถึงจุด B (โซนการแพทย์)แล้วครับ'
 
 
 @pytest.mark.parametrize('skew', [-1, 0.5, True])
@@ -80,7 +80,7 @@ def test_navigation_events_are_single_sentence_and_heartbeat_does_not_extend(com
     first = composer.update_navigation(
         NavigationSnapshot(1000, 'NAVIGATING', 'A', 'r1'), now_ns=1000,
     )
-    assert first.text == 'กำลังพาไปจุด Aครับ'
+    assert first.text == 'กำลังพาไปจุด A (โซนกู้ภัย)ครับ'
     assert first.request_id == 'r1' and first.observation_id == ''
     assert composer.update_navigation(
         NavigationSnapshot(1050, 'NAVIGATING', 'A', 'r1'), now_ns=1050,
@@ -146,8 +146,8 @@ def test_notice_duplicate_does_not_extend_expiry(composer):
 
 
 @pytest.mark.parametrize('phase,text', [
-    ('READY', 'พร้อมนำทางครับ'), ('NAVIGATING', 'กำลังพาไปจุด Aครับ'),
-    ('ARRIVED', 'ถึงจุด Aแล้วครับ'), ('RETURNING_HOME', 'กำลังกลับจุดรอครับ'),
+    ('READY', 'พร้อมนำทางครับ'), ('NAVIGATING', 'กำลังพาไปจุด A (โซนกู้ภัย)ครับ'),
+    ('ARRIVED', 'ถึงจุด A (โซนกู้ภัย)แล้วครับ'), ('RETURNING_HOME', 'กำลังกลับจุดรอครับ'),
 ])
 def test_navigation_catalog_wording(composer, phase, text):
     assert composer.update_navigation(NavigationSnapshot(1000, phase, 'A', 'r'), now_ns=1000).text == text
@@ -223,7 +223,7 @@ def test_empty_scene_clears_but_preserves_last_shown_text_and_other_sources(comp
 
 def test_empty_scene_does_not_clear_navigation_or_notice(composer):
     c = SubtitleComposer(navigation_freshness_ns=1000, scene_freshness_ns=1000, max_ttl_ns=300)
-    assert c.update_navigation(NavigationSnapshot(1000, 'NAVIGATING', 'A', 'r'), now_ns=1000).text == 'กำลังพาไปจุด Aครับ'
+    assert c.update_navigation(NavigationSnapshot(1000, 'NAVIGATING', 'A', 'r'), now_ns=1000).text == 'กำลังพาไปจุด A (โซนกู้ภัย)ครับ'
     assert c.update_scene(SceneSnapshot(1010, ' ', 'empty'), now_ns=1010) is None
     assert c.tick(now_ns=1020) is None
     assert c.update_notice(RequestNotice(1030, 'notice', 'ปฏิเสธ'), now_ns=1030).text == 'ปฏิเสธ'
@@ -257,7 +257,7 @@ def test_navigation_after_notice_waits_only_until_original_deadline(composer):
         NavigationSnapshot(1030, 'ARRIVED', 'A', 'new'), now_ns=1030,
     ) is None
     assert composer.tick(now_ns=1320) == Caption(
-        1320, 'ถึงจุด Aแล้วครับ', 10, request_id='new',
+        1320, 'ถึงจุด A (โซนกู้ภัย)แล้วครับ', 10, request_id='new',
     )
 
 
@@ -270,12 +270,12 @@ def test_stale_notice_for_terminal_request_never_overrides(terminal, arrival_ord
     old_notice = RequestNotice(1010, 'same-request', 'หุ่นยังไม่ว่างครับ')
     if arrival_order == 'terminal_first':
         result = c.update_navigation(terminal_state, now_ns=1020)
-        assert result.text in ('ถึงจุด Bแล้วครับ', 'ยกเลิกการนำทางแล้วครับ')
+        assert result.text in ('ถึงจุด B (โซนการแพทย์)แล้วครับ', 'ยกเลิกการนำทางแล้วครับ')
         assert c.update_notice(old_notice, now_ns=1030) is None
     else:
         c.update_notice(old_notice, now_ns=1010)
         result = c.update_navigation(terminal_state, now_ns=1020)
-        assert result.text in ('ถึงจุด Bแล้วครับ', 'ยกเลิกการนำทางแล้วครับ')
+        assert result.text in ('ถึงจุด B (โซนการแพทย์)แล้วครับ', 'ยกเลิกการนำทางแล้วครับ')
     assert c.tick(now_ns=1030) is None
 
 
