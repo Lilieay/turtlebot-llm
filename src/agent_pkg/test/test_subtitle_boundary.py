@@ -357,3 +357,19 @@ def test_friendly_navigation_fallback_preempts_waiting_chat_without_waiting_for_
     node._worker.take = lambda: (old_event, 'old generated')
     node._on_timer()
     assert node.captions[-1].text == 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'
+
+
+def test_friendly_navigation_keeps_catalog_caption_without_model_replacement(bridge):
+    node, model, _, started = bridge
+    node.parameters['subtitle_mode'].value = 'friendly'
+    node._on_intent_result(intent(node, Message.NAVIGATE))
+    node._on_navigation(navigation(node, 'NAVIGATING'))
+    assert node.captions[-1].text == 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'
+    node.now += 100_000_000
+    node._on_navigation(navigation(node, 'ARRIVED'))
+    assert node.captions[-1].text == 'ถึงจุด B (โซนการแพทย์)แล้วครับ'
+    for _ in range(10):
+        node._on_timer()
+    assert len(node.captions) == 2
+    assert not started.is_set()
+    assert not model.jobs

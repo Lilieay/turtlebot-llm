@@ -1,8 +1,11 @@
 """One worker, one replaceable pending job, and one bounded result slot."""
 
 from threading import Condition, Thread
+import logging
 
 from agent_pkg.subtitle_logic.dialogue import validate_wording
+
+LOGGER = logging.getLogger(__name__)
 
 
 class WordingWorker:
@@ -40,8 +43,13 @@ class WordingWorker:
                         return
                     job, self._pending = self._pending, None
                 try:
-                    text = validate_wording(job, self._model.complete(job))
-                except Exception:
+                    raw = self._model.complete(job)
+                    text = validate_wording(job, raw)
+                    if text is None:
+                        reason = 'empty_response' if raw is None or isinstance(raw, str) and not raw.strip() else 'validation_rejected'
+                        LOGGER.warning('Subtitle wording fallback request_id=%s reason=%s', job.event.request_id, reason)
+                except Exception as exc:
+                    LOGGER.warning('Subtitle wording fallback request_id=%s reason=provider_error type=%s', job.event.request_id, type(exc).__name__)
                     text = None
                 with self._condition:
                     if not self._closed:

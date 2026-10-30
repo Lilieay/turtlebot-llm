@@ -205,7 +205,10 @@ def test_provider_injection_and_prompt_isolation():
 
 
 @pytest.mark.parametrize('failure', [RuntimeError('offline'), ImportError('no SDK')])
-def test_worker_provider_failure_keeps_fallback(failure):
+def test_worker_provider_failure_keeps_fallback(failure, caplog, monkeypatch):
+    from agent_pkg.subtitle_logic.worker import LOGGER
+    monkeypatch.setattr(LOGGER, "handlers", [caplog.handler])
+    monkeypatch.setattr(LOGGER, "disabled", False)
     done = Event()
 
     class Model:
@@ -224,6 +227,9 @@ def test_worker_provider_failure_keeps_fallback(failure):
         wait_for(lambda: worker._result is not None)
         assert worker.take() == (job.event, None)
         assert c.wording_event(now_ns=1010).fallback == fallback.text
+        assert 'reason=provider_error' in caplog.text
+        assert f'type={type(failure).__name__}' in caplog.text
+        assert str(failure) not in caplog.text
     finally:
         worker.close()
 
@@ -402,6 +408,77 @@ def test_friendly_generated_schema_text_is_not_a_caption(text):
     assert validate_wording(job, text) is None
 
 
+@pytest.mark.parametrize('phase,text', [
+    ('UNSUPPORTED', 'เห็นด้วยครับ ฟังดูน่าสนุกดี'),
+    ('UNSUPPORTED', 'ขอให้หายเร็ว ๆ นะครับ'),
+    ('UNSUPPORTED', 'ใกล้วันงานแล้ว ตื่นเต้นไหมครับ'),
+    ('CLARIFY', 'ครับผม'),
+])
+def test_friendly_small_talk_does_not_require_navigation_or_blanket_word_bans(phase, text):
+    c = composer()
+    c.update_notice(RequestNotice(1000, 'r', 'fallback', 's', phase), now_ns=1000)
+    job = WordingJob(c.wording_event(now_ns=1000), 'อื้ม อื้ม อื้ม', 'friendly')
+    assert validate_wording(job, text) == text
+
+
+@pytest.mark.parametrize('text', [
+    'ผมเห็นคนอยู่ข้างหน้าครับ', 'เห็นจุด B อยู่ข้างหน้าครับ',
+    'ผมอยู่ใกล้คุณครับ', 'ใกล้ถึงจุด B แล้วครับ',
+    'ผมเดินเร็วไปจุด B ครับ', 'ผมจะพาไปจุด B ครับ',
+])
+def test_friendly_small_talk_still_rejects_sensing_and_motion_claims(text):
+    c = composer()
+    c.update_notice(RequestNotice(1000, 'r', 'fallback', 's', 'UNSUPPORTED'), now_ns=1000)
+    job = WordingJob(c.wording_event(now_ns=1000), 'นายทำอะไรอยู่', 'friendly')
+    assert validate_wording(job, text) is None
+
+
+def test_friendly_provider_does_not_feed_navigation_fallback_into_small_talk():
+    import json
+    calls = []
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason='stop', message=SimpleNamespace(content='ครับผม'))])
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)), close=lambda: None)
+    c = composer()
+    c.update_notice(RequestNotice(1000, 'r', 'เลือก A, B, C หรือ D', 's', 'CLARIFY'), now_ns=1000)
+    model = SubtitleModel(client)
+    try:
+        job = WordingJob(c.wording_event(now_ns=1000), 'อื้ม อื้ม อื้ม', 'friendly')
+        model.complete(job)
+        payload = json.loads(calls[-1]['messages'][1]['content'])
+        assert payload['quoted_user_text'] == job.user_text
+        assert payload['authoritative_phase'] == 'CLARIFY'
+        assert 'quoted_fallback' not in payload
+        model.complete(replace(job, mode='standard'))
+        assert json.loads(calls[-1]['messages'][1]['content'])['quoted_fallback'] == job.event.fallback
+    finally:
+        model.close()
+
+
+@pytest.mark.parametrize('raw,reason', [
+    ('', 'empty_response'), (None, 'empty_response'),
+    ('คำอธิบายภาษาไทย', 'validation_rejected'),
+])
+def test_worker_reports_empty_and_rejected_wording_without_logging_raw_text(raw, reason, caplog, monkeypatch):
+    from agent_pkg.subtitle_logic.worker import LOGGER
+    monkeypatch.setattr(LOGGER, "handlers", [caplog.handler])
+    monkeypatch.setattr(LOGGER, "disabled", False)
+    model = SimpleNamespace(complete=lambda _job: raw, close=lambda: None)
+    worker = WordingWorker(model)
+    _, _, job = nav_job()
+    try:
+        worker.submit(job)
+        wait_for(lambda: worker._result is not None)
+        assert worker.take() == (job.event, None)
+        assert f'reason={reason}' in caplog.text
+        assert f'request_id={job.event.request_id}' in caplog.text
+        if raw:
+            assert raw not in caplog.text
+    finally:
+        worker.close()
+
+
 @pytest.mark.parametrize('dedicated,expected', [
     ('subtitle-test-key', 'subtitle-test-key'),
     ('  subtitle-test-key  ', 'subtitle-test-key'),
@@ -436,3 +513,39 @@ def test_subtitle_key_selection_keeps_intent_key_unchanged(monkeypatch, dedicate
         assert os.environ['GROQ_API_KEY'] == 'intent-test-key'
     finally:
         model.close()
+
+
+@pytest.mark.parametrize('phase', ['CLARIFY', 'UNSUPPORTED'])
+@pytest.mark.parametrize('question', ['นายพาไปที่ไหนได้บ้าง?', 'มีจุดอะไรบ้าง?'])
+def test_friendly_available_stations_can_be_listed_without_confirming_motion(phase, question):
+    c = composer()
+    c.update_notice(RequestNotice(1000, 'r', 'fallback', 's', phase), now_ns=1000)
+    job = WordingJob(c.wording_event(now_ns=1000), question, 'friendly')
+    text = 'มี 4 จุดครับ A กู้ภัย, B การแพทย์, C ส่งเสบียง และ D ศูนย์บัญชาการ'
+    assert validate_wording(job, text) == text
+    assert c.apply_wording(job.event, text, now_ns=1010).text == text
+
+
+@pytest.mark.parametrize('phase', ['CLARIFY', 'UNSUPPORTED'])
+@pytest.mark.parametrize('question,expected', [
+    ('ไปไหนได้บ้าง', 'มี 4 จุดครับ A กู้ภัย, B การแพทย์, C ส่งเสบียง, D ศูนย์บัญชาการ'),
+    ('นายพาเราเดินไปที่ไหนได้บ้าง?', 'มี 4 จุดครับ A กู้ภัย, B การแพทย์, C ส่งเสบียง, D ศูนย์บัญชาการ'),
+    ('มีจุดอะไรบ้าง?', 'มี 4 จุดครับ A กู้ภัย, B การแพทย์, C ส่งเสบียง, D ศูนย์บัญชาการ'),
+    ('ฉันต้องสั่งนายยังไงบ้าง', 'พูดหรือพิมพ์ชื่อจุดได้เลยครับ เช่น พาไปจุด A'),
+    ('ที่นี่มันเกี่ยวกับอะไรอ่ะ', 'บูธนี้มีโซนกู้ภัย โซนการแพทย์ โซนส่งเสบียง ศูนย์บัญชาการครับ'),
+])
+def test_friendly_booth_information_works_without_provider(phase, question, expected):
+    c = composer()
+    c.update_notice(RequestNotice(1000, 'r', 'fallback', 's', phase), now_ns=1000)
+    job = WordingJob(c.wording_event(now_ns=1000), question, 'friendly')
+    model = SubtitleModel()
+    model._attempted = True
+    assert model.complete(job) == expected
+    assert validate_wording(job, expected) == expected
+    assert c.apply_wording(job.event, expected, now_ns=1010).text == expected
+
+
+@pytest.mark.parametrize('text', ['พาไปจุด A', 'พาไปตรงนั้นหน่อย', 'นายชื่ออะไร', 'ผมยังไม่กินครับ'])
+def test_booth_information_does_not_replace_commands_or_small_talk(text):
+    from agent_pkg.subtitle_logic.provider import friendly_information_reply
+    assert friendly_information_reply(text) is None

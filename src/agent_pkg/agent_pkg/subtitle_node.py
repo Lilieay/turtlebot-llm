@@ -213,7 +213,7 @@ class SubtitleNode(Node):
     def _schedule_wording(self):
         now = self.get_clock().now().nanoseconds
         event = self.composer.wording_event(now_ns=now)
-        if event is None:
+        if event is None or (self._subtitle_mode == 'friendly' and event.kind == 'navigation'):
             self._worker.invalidate()
             return
         if event.generation != self._scheduled_generation:

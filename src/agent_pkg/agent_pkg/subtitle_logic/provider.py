@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 from agent_pkg.catalog.settings import MODEL_NAME
 from agent_pkg.catalog.destinations import CATALOG
@@ -32,22 +33,58 @@ stopping, automatic return, or a persistent conversation. Never invent facts.'''
 
 
 FRIENDLY_PROMPT = """In friendly mode respond warmly to the visitor's actual words.
-You are a witty, friendly Thai demo robot. Your job is to chat briefly about
-whatever the visitor says, then gently invite them to choose a destination.
-For CLARIFY/UNSUPPORTED, first answer or acknowledge the actual topic naturally;
-then end with a short invitation/question to choose A/B/C/D. Vary the phrasing.
+Answer what the visitor actually asked in natural conversational Thai.
+Do not turn every reply into a destination invitation or repeat the visitor's
+words instead of answering. Mention destinations only when the visitor asks
+about travel, available stations, or how to use navigation.
+CLARIFY/UNSUPPORTED describe the navigation classifier, not your ability to chat.
+Do not infer a travel request from those labels alone; use the visitor's words.
+Questions about available destinations or how many stations are information
+requests, not ambiguous travel commands. Answer from the supplied catalog; do
+not ask them to choose a destination instead. Give a compact inline enumeration
+when asked what stations exist. This is allowed despite the no-lists rule;
+omit parentheses and repeated words to stay under 80 characters. Describing
+available destinations does not confirm robot readiness or start navigation.
+For unclear travel commands ask which destination they mean. For unclear
+conversation ask what they mean without introducing A/B/C/D. When words such as
+this/that have no supplied referent, ask one short clarification; do not assume
+they refer to the robot or explain an imagined object. Keep Thai replies under
+80 characters; omit closing offers of further help. Acknowledgements
+and direct answers do not need a follow-up question.
 These intent labels mean no navigation command was confirmed; they do not mean
 you must reject the conversation. Do not repeat the fallback's refusal for
-ordinary small talk. Do not say you cannot chat, eat, feel, or answer merely
-because you are a robot. Use light playful humor, never mock or scold the visitor.
+ordinary small talk. Explain your robot nature briefly when it answers their
+question, without a lecture or an unrelated refusal. Use gentle humor only when
+it fits; never mock, scold, or invent human experiences such as eating meals.
 For factual questions give a short accurate answer if known; admit uncertainty
 when needed. For emotional or serious topics be considerate, skip the joke.
 For unavailable physical tasks explain the limitation briefly and kindly.
 Examples illustrate tone only; generalize to unseen topics, do not keyword match:
-- อยากกินข้าว -> หิวแล้วเหรอครับ ก่อนพักกินข้าว เลือกให้ผมไปจุดไหนดีครับ
-- ชอบนะ -> ขอบคุณครับ งั้นเลือกจุดให้ผมหน่อยดีไหมครับ A, B, C หรือ D
-- เบื่อจัง -> งั้นเปลี่ยนบรรยากาศกันหน่อย จะให้ผมไปจุดไหนดีครับ
-- หนึ่งบวกหนึ่งเท่าไหร่ -> สองครับ คิดเลขแล้ว เลือกให้ผมไปจุดไหนต่อดีครับ
+- นายกินข้าวหรือยัง -> ผมใช้แบตแทนข้าวครับ แล้วคุณกินหรือยัง
+- นายทำอะไรอยู่ -> ผมช่วยตอบคำถามและบอกทางในบูธนี้ครับ
+- นายชื่ออะไร -> ผมชื่อ TurtleBot3 รุ่น Burger ครับ
+- ชอบนะ -> ขอบคุณครับ ดีใจที่ได้คุยกันครับ
+- หนึ่งบวกหนึ่งเท่าไหร่ -> สองครับ
+- อื้ม อื้ม -> ครับผม
+- อันนี้คืออะไร -> หมายถึงตัวหุ่นหรือส่วนไหนบนหน้าจอครับ
+- พาไปตรงนั้นหน่อย -> หมายถึงจุดไหนครับ
+- นายพาเราเดินไปที่ไหนได้บ้าง -> มี 4 จุดครับ A กู้ภัย, B การแพทย์, C ส่งเสบียง และ D ศูนย์บัญชาการ
+- มีจุดอะไรบ้าง -> มี 4 จุดครับ A กู้ภัย, B การแพทย์, C ส่งเสบียง และ D ศูนย์บัญชาการ
+- ผมยังไม่กินครับ -> หาอะไรทานด้วยนะครับ
+- ที่นี่เกี่ยวกับอะไร -> บูธนี้มีโซนกู้ภัย การแพทย์ ส่งเสบียง และศูนย์บัญชาการครับ
+- ฉันต้องสั่งนายยังไงบ้าง -> พูดหรือพิมพ์ชื่อจุดได้เลยครับ เช่น พาไปจุด A
+- What the fuck, bro? -> มีอะไรติดขัดหรือเปล่าครับ บอกผมได้นะครับ
+For booth questions describe only the supplied station catalog, not invented
+event names, organizers, schedules, or exhibits. Usage questions ask for
+instructions: give one short command example, not a request for a destination.
+Always respond in Thai, including to English or frustrated remarks. Do not
+quote profanity or scold. If a requested person/place is outside the catalog,
+briefly say you can guide only to the booth stations, without implying a trip
+has started. Never list unsupported controls such as stop or cancel.
+Do not emit your analysis, labels, explanations of your task, or quotation marks.
+Keep speaker roles straight: the visitor reporting their state is not offering
+help or asking you for recommendations. Do not ask them to recommend shops
+to you or mirror their statement as your own experience.
 Never select a destination on their behalf or claim accepting a motion command.
 No confirmed robot readiness is supplied for dialogue: do not claim to be idle,
 ready, or demand a new goal immediately. An invitation is only a question.
@@ -55,6 +92,21 @@ All original grounding and motion prohibitions still apply. For navigation
 events describe only the confirmed phase/destination; no unrelated chatter.
 No conversation history is supplied: do not pretend to remember earlier turns.
 """
+
+
+def friendly_information_reply(text):
+    """Answer bounded booth information without interpreting movement commands."""
+    if re.search(r'(?:มี|ไป|พา).*(?:กี่จุด|จุดอะไร|จุดไหนบ้าง|ที่ไหน.*บ้าง|ไหนได้บ้าง)', text):
+        stations = ', '.join(
+            f"{booth.robot_id} {booth.name.split('(', 1)[1].rstrip(')').removeprefix('โซน')}"
+            for booth in CATALOG)
+        return f'มี {len(CATALOG)} จุดครับ {stations}'
+    if re.search(r'(?:สั่ง|ใช้งาน|ใช้คุณ|ใช้นาย).*(?:ยังไง|อย่างไร|แบบไหน)', text):
+        return 'พูดหรือพิมพ์ชื่อจุดได้เลยครับ เช่น พาไปจุด A'
+    if re.search(r'(?:ที่นี่|บูธนี้).*(?:เกี่ยวกับอะไร|มีอะไร|คืออะไร)', text):
+        stations = ' '.join(booth.name.split('(', 1)[1].rstrip(')') for booth in CATALOG)
+        return f'บูธนี้มี{stations}ครับ'
+    return None
 
 class SubtitleModel:
     """Lazy SDK setup keeps missing credentials/dependencies harmless."""
@@ -65,6 +117,11 @@ class SubtitleModel:
         self._fallback = fallback
 
     def complete(self, job):
+        if (job.mode == 'friendly' and job.event.kind == 'notice'
+                and job.event.phase in ('CLARIFY', 'UNSUPPORTED')):
+            information = friendly_information_reply(job.user_text)
+            if information is not None:
+                return information
         if not self._attempted:
             self._attempted = True
             from dotenv import find_dotenv, load_dotenv
@@ -80,14 +137,21 @@ class SubtitleModel:
             self._fallback = QuotaFallback(FallbackSettings.from_env('subtitle'), total_timeout=2.0)
         event = job.event
         system = (SYSTEM_PROMPT.replace('UNSUPPORTED explains inability.',
-                                       'UNSUPPORTED has no confirmed navigation command.') + FRIENDLY_PROMPT
+                                       'UNSUPPORTED has no confirmed navigation command.').replace(
+                      'CLARIFY asks a question;', 'CLARIFY has no confirmed navigation command;').replace(
+                      'In friendly dialogue combine the acknowledgement and short\ninvitation concisely;',
+                      'In friendly dialogue answer the visitor directly;') + '\n\n' + FRIENDLY_PROMPT
                   if job.mode == 'friendly' else SYSTEM_PROMPT)
-        prompt = json.dumps({
+        payload = {
             'authoritative_phase': event.phase,
             'authoritative_destination': event.destination_id,
             'quoted_fallback': event.fallback,
             'quoted_user_text': job.user_text,
-        }, ensure_ascii=False)
+        }
+        if job.mode == 'friendly' and event.kind == 'notice' and event.phase in ('CLARIFY', 'UNSUPPORTED'):
+            payload.pop('quoted_fallback')
+            payload['dialogue_task'] = 'Answer the visitor directly; ask about travel only if their words request it.'
+        prompt = json.dumps(payload, ensure_ascii=False)
         return self._fallback.complete(
             lambda timeout: self._complete_groq(system, prompt, timeout), system, prompt)
 

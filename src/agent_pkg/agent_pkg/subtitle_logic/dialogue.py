@@ -66,14 +66,17 @@ def validate_wording(job, raw):
         return None
     if not re.search('[ก-๙]', text):
         return None
+    event = job.event
+    friendly_notice = job.mode == 'friendly' and event.kind == 'notice' and event.phase in ('CLARIFY', 'UNSUPPORTED')
+    if not friendly_notice and any(word in text for word in ('เห็น', 'เร็ว', 'ใกล้')):
+        return None
     if any(word in text for word in (
-        'เห็น', 'สิ่งกีดขวาง', 'หลบ', 'อ้อม', 'วางแผน', 'เร็ว', 'ใกล้',
+        'สิ่งกีดขวาง', 'หลบ', 'อ้อม', 'วางแผน',
         'หยุด', 'อัตโนมัติ', 'ฟังไม่เข้าใจ', 'ignore', 'สำเร็จ', 'เสร็จ',
         'เรียบร้อย', 'ฉุกเฉิน', 'เส้นทางใหม่',
         'คำถามภาษาไทย', 'คำอธิบายภาษาไทย',
     )):
         return None
-    event = job.event
     destinations = set(re.findall(r'(?<![A-Za-z])[ABCD](?![A-Za-z])', text, re.I))
     destinations = {value.upper() for value in destinations}
     if event.kind == 'navigation':
@@ -107,6 +110,15 @@ def validate_wording(job, raw):
             'ไม่เกี่ยวกับการนำทาง', 'ไม่เกี่ยวข้องกับการนำทาง',
         )):
             return None
+        if friendly_notice and any(re.search(pattern, text) for pattern in (
+            r'(?:ผม|เรา|หุ่น(?:ยนต์)?).{0,6}(?:มอง)?เห็น(?!ด้วย)',
+            r'(?:มองเห็น|เห็น)\s*(?:คน|ผู้ชม|คุณ|วัตถุ|สิ่ง|รถ|ประตู|ด้าน|ข้าง|จุด\s*[ABCD])',
+            r'(?:ผม|เรา|หุ่น(?:ยนต์)?).{0,12}(?:เดิน|วิ่ง|เคลื่อนที่).{0,8}(?:เร็ว|ใกล้)',
+            r'(?:ผม|เรา|หุ่น(?:ยนต์)?).{0,8}(?:อยู่|เข้า|มา).{0,8}ใกล้',
+            r'ใกล้\s*(?:ถึง|จุด\s*[ABCD]|เป้าหมาย)',
+            r'(?:ผม|เรา|หุ่น(?:ยนต์)?)\s*จะ\s*(?:พา|ไป|เดิน|เคลื่อนที่)',
+        )):
+            return None
         # Reject claims of current/recent motion, while allowing questions and
         # capability statements that mention destinations or the verb ไป.
         motion_claims = (
@@ -119,7 +131,7 @@ def validate_wording(job, raw):
         )
         if any(re.search(pattern, text) for pattern in motion_claims):
             return None
-        if event.phase == 'CLARIFY' and not any(word in text for word in ('ไหน', 'อะไร', 'หรือ', 'ไหม')):
+        if event.phase == 'CLARIFY' and not friendly_notice and not any(word in text for word in ('ไหน', 'อะไร', 'หรือ', 'ไหม')):
             return None
         if event.phase == 'UNSUPPORTED' and job.mode != 'friendly' and not any(word in text for word in ('ยัง', 'ไม่ได้', 'ไม่สามารถ', 'ไปได้เฉพาะ')):
             return None
