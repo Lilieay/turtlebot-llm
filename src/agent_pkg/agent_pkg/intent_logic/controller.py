@@ -3,20 +3,25 @@
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import auto, Enum
 import math
 import time
 
 from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
 from agent_pkg.catalog.destinations import Destination
+from agent_pkg.intent_logic.contracts import IntentModel, NavigationTransport, TransportFuture
 from agent_pkg.intent_logic.interpreter import (
-    Decision, Failed, Navigate, interpret,
+    Decision, Failed, Navigate, interpret, is_cancel_request,
 )
+from agent_pkg.intent_logic.recovery import RecoveryPolicy, RecoveryState
 from agent_pkg.intent_logic.policy import (
     DEFAULT_DISPATCH_POLICY, DispatchPolicy, Request, robot_ready, RobotState,
     valid_identifier,
 )
+
+
+LOCAL_CLOCK_BACKWARD_TOLERANCE_NS = 150_000_000
 
 
 class Phase(Enum):
@@ -35,22 +40,25 @@ class ActiveRequest:
     request: Request
     phase: Phase
     inference: Future[Decision] | None = None
-    goal_future: object | None = None
-    result_future: object | None = None
+    goal_future: TransportFuture | None = None
+    result_future: TransportFuture | None = None
     wait_deadline: float = math.inf
+    cancel_requested: bool = False
+    recovery: RecoveryState = field(default_factory=RecoveryState)
 
 
 class IntentController:
     """Serialize admission, model work, and navigation future polling."""
 
     def __init__(
-        self, *, model, navigation,
+        self, *, model: IntentModel, navigation: NavigationTransport,
         report_intent: Callable[[Request, Decision], None],
         now_ns: Callable[[], int], logger,
         freshness_ns: int, response_timeout: float, result_timeout: float,
         dispatch_policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
         monotonic: Callable[[], float] = time.monotonic,
         clock_skew_ns: int = 150_000_000,
+        recovery_policy: RecoveryPolicy = RecoveryPolicy(),
         report_dispatch: Callable[[Request, Destination, str], None] | None = None,
     ) -> None:
         """
@@ -87,16 +95,12 @@ class IntentController:
         self._clock_skew_ns = clock_skew_ns
         self._last_clock_ns = self._now_ns()
         self._state_received_at = -math.inf
-        self._cancel_requested = False
-        self._recovery_future = None
-        self._recovery_deadline = 0.0
-        self._recovery_attempts = 0
-        self._next_recovery_at = math.inf
+        self._recovery_policy = recovery_policy
 
     def _check_clock(self) -> bool:
         now = self._now_ns()
         # Peer-clock tolerance must not weaken local backward-jump detection.
-        jumped = now < self._last_clock_ns - 150_000_000
+        jumped = now < self._last_clock_ns - LOCAL_CLOCK_BACKWARD_TOLERANCE_NS
         self._last_clock_ns = now
         if jumped:
             self._navigation = None
@@ -143,7 +147,7 @@ class IntentController:
         if self._closed:
             return
         self._check_clock()
-        if isinstance(request.text, str) and request.text.strip().lower() in {'หยุด', 'หยุดก่อน', 'หยุดหุ่น', 'stop', 'cancel', 'ยกเลิก'}:
+        if is_cancel_request(request.text):
             ok, message = self.request_cancel()
             self._report(request, Failed('navigation_cancel_requested' if ok else 'navigation_cancel_unavailable', message=message))
             return
@@ -190,15 +194,14 @@ class IntentController:
     def _release(self, *, require_new_readiness: bool = False) -> None:
         if require_new_readiness:
             self._ready_after_ns = max(self._now_ns(), self._navigation.stamp_ns if self._navigation else 0)
-        self._active = None
-        self._cancel_requested = False
         self._discard_recovery_query()
+        self._active = None
 
     def request_cancel(self) -> tuple[bool, str]:
         """Cancel this client's request; terminal confirmation is still required."""
         if self._active is None:
             return False, 'No owned navigation request to cancel'
-        self._cancel_requested = True
+        self._active.cancel_requested = True
         if self._active.phase is Phase.THINKING:
             return True, 'Dispatch suppressed; waiting for model worker to finish'
         cancel = getattr(self._navigation_action, 'request_cancel', None)
@@ -218,71 +221,50 @@ class IntentController:
             return True, 'No unresolved Action; fresh readiness is still required'
         if self._active.phase is not Phase.UNCERTAIN:
             return False, 'Action is still in progress; cancel it and await terminal confirmation'
-        if self._recovery_future is not None:
+        if self._active.recovery.future is not None:
             return False, 'Outcome query pending; do not resend'
-        self._next_recovery_at = self._monotonic() + 10.0
+        self._active.recovery.next_at = self._monotonic() + self._recovery_policy.manual_delay_sec
         return self._begin_outcome_query()
 
     def _begin_outcome_query(self):
-        try:
-            self._recovery_future = self._navigation_action.lookup_outcome()
-            self._recovery_deadline = self._monotonic() + 5.0
-            return False, 'Outcome query started; call recovery again after response'
-        except Exception as exc:
-            self._logger.warning(f'Outcome query unavailable ({type(exc).__name__})')
-            return False, 'Outcome unresolved; inspect Robot, no automatic retry'
+        return self._active.recovery.begin(
+            self._navigation_action, self._monotonic, self._logger, self._recovery_policy,
+        )
 
     def _auto_recover(self):
         # Read the existing request's outcome; never retry send() or cancel it.
-        if (self._recovery_future is not None or self._recovery_attempts >= 6
-                or self._monotonic() < self._next_recovery_at):
+        recovery = self._active.recovery
+        policy = self._recovery_policy
+        if (recovery.future is not None or recovery.attempts >= policy.max_attempts
+                or self._monotonic() < recovery.next_at):
             return
-        self._recovery_attempts += 1
-        self._next_recovery_at = self._monotonic() + min(30, 5 * 2 ** self._recovery_attempts)
+        recovery.attempts += 1
+        recovery.next_at = self._monotonic() + min(
+            policy.max_delay_sec, policy.backoff_base_sec * 2 ** recovery.attempts,
+        )
         self._logger.info(
             f'Querying unresolved Action outcome request_id={self._active.request.request_id} '
-            f'attempt={self._recovery_attempts}/6; no Goal resend')
+            f'attempt={self._active.recovery.attempts}/{self._recovery_policy.max_attempts}; no Goal resend')
         self._begin_outcome_query()
 
     def _discard_recovery_query(self):
-        future, self._recovery_future = self._recovery_future, None
-        if future is None or future.done():
-            return
-        discard = getattr(self._navigation_action, 'discard_outcome', None)
-        try:
-            if discard is not None:
-                discard(future)
-            else:
-                future.cancel()
-        except Exception as exc:
-            self._logger.warning(f'Outcome query cleanup failed ({type(exc).__name__})')
-            future.cancel()
+        if self._active is not None:
+            self._active.recovery.discard(self._navigation_action, self._logger)
 
     def _poll_recovery(self, active):
-        future = self._recovery_future
-        if future is None:
-            return False
-        if not future.done():
-            if self._monotonic() > self._recovery_deadline:
-                self._discard_recovery_query()
-            return False
-        self._recovery_future = None
-        try:
-            outcome = self._navigation_action.decode_outcome(future, active.request.request_id)
-            if outcome is not None and outcome.terminal:
-                self._logger.info(f'Recovered terminal Action status={outcome.status} error_code={outcome.error_code}')
-                self._release(require_new_readiness=True)
-                return True
-        except Exception as exc:
-            self._logger.warning(f'Outcome query failed ({type(exc).__name__})')
+        if active.recovery.poll(
+            self._navigation_action, self._monotonic, self._logger, active.request.request_id,
+        ):
+            self._release(require_new_readiness=True)
+            return True
         return False
 
     def _uncertain(self, message: str) -> None:
         active = self._active
         self._logger.error(message + '; blocked, no automatic retry')
         if active.phase is not Phase.UNCERTAIN:
-            self._recovery_attempts = 0
-            self._next_recovery_at = self._monotonic() + 2.0
+            self._active.recovery.attempts = 0
+            self._active.recovery.next_at = self._monotonic() + self._recovery_policy.initial_delay_sec
         active.phase = Phase.UNCERTAIN
         active.wait_deadline = math.inf
 
@@ -332,7 +314,7 @@ class IntentController:
             self._release()
             return
         self._logger.info(f'Intent outcome: {decision}')
-        if self._cancel_requested:
+        if self._active.cancel_requested:
             self._report(active.request, Failed('navigation_canceled_before_dispatch', message='ยกเลิกคำสั่งก่อนเริ่มนำทางแล้วครับ'))
             self._release()
             return

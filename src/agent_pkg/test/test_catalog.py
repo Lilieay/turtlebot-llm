@@ -20,6 +20,7 @@ def test_catalog_covers_each_destination_with_one_unique_robot_id():
 def test_prompt_lists_and_examples_follow_the_current_catalog(monkeypatch):
     booth = replace(CATALOG[1], name='Test point', aliases=('new alias',))
     monkeypatch.setattr(prompts, 'CATALOG', (booth,))
+    monkeypatch.setattr(prompts, 'START_DESTINATION_ID', booth.robot_id)
     prompt = prompts.build_prompt('visitor input')
     assert '- B: Test point; aliases: new alias' in prompt
     examples = [

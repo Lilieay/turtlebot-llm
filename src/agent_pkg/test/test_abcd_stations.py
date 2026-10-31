@@ -32,7 +32,7 @@ def test_sign_names_and_ids_match_handoff():
         assert booth.name in prompt
         assert booth.name in SYSTEM_PROMPT
     assert 'กลับจุดเริ่มต้น' in prompt
-    assert 'not A' in prompt
+    assert '"return to start" means D' in prompt
 
 
 @pytest.mark.parametrize('identifier', list('ABCD'))
@@ -86,3 +86,11 @@ def test_named_station_evaluation_split_covers_all_ids_and_non_navigation():
 def test_rescue_caption_cannot_be_called_the_start_point():
     event = WordingEvent(1, 100, 'navigation', 'NAVIGATING', 'A', 'r', '', '')
     assert validate_wording(WordingJob(event), 'กำลังพาไปจุด A จุดเริ่มต้นครับ') is None
+
+
+def test_start_prompt_follows_catalog_setting(monkeypatch):
+    from agent_pkg.groq import prompts
+    monkeypatch.setattr(prompts, 'START_DESTINATION_ID', 'B')
+    prompt = prompts.build_prompt('return to start')
+    assert 'alias "start" as destination B' in prompt
+    assert '"return to start" means B (จุด B (โซนการแพทย์))' in prompt

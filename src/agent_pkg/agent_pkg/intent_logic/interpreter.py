@@ -120,3 +120,10 @@ def interpret(
         return Failed('model_error', exception_type=type(exc).__name__)
 
     return parse_response(raw)
+
+
+def is_cancel_request(text: str) -> bool:
+    """Recognize immediate cancellation before scheduling model work."""
+    return isinstance(text, str) and text.strip().lower() in {
+        'หยุด', 'หยุดก่อน', 'หยุดหุ่น', 'stop', 'cancel', 'ยกเลิก',
+    }

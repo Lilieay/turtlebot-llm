@@ -912,7 +912,7 @@ def test_stop_during_sending_requests_cancel_without_releasing_reservation(make_
     c.receive_request(user_request())
     finish_inference(c)
     c.receive_request(user_request('stop-1', text='หยุด'))
-    assert c._cancel_requested
+    assert c._active.cancel_requested
     assert c._active is not None
     assert len(nav.sent) == 1
 
@@ -954,7 +954,7 @@ def test_recovery_query_timeout_does_not_release_or_retry_goal(make_controller):
     assert not c.recover()[0]
     clock.elapsed += 6
     c.poll()
-    assert c._recovery_future is None
+    assert c._active.recovery.future is None
     assert c._active.phase is Phase.UNCERTAIN
     assert len(nav.sent) == 1
 

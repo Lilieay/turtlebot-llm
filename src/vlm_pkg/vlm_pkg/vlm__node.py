@@ -101,6 +101,13 @@ class VlmNode(Node):
         if not self._enabled:
             return
         now = time.monotonic()
+        self._capture_webcam(now)
+        if not self._collect_description():
+            return
+        self._submit_latest_frame()
+
+    def _capture_webcam(self, now):
+        """Refresh the latest frame when a local camera is configured."""
         if self._camera is not None:
             ok, frame = self._camera.read()
             if ok and frame is not None:
@@ -113,10 +120,13 @@ class VlmNode(Node):
                 if now - self._last_camera_warning >= 10:
                     self.get_logger().warning('Webcam frame unavailable')
                     self._last_camera_warning = now
+
+    def _collect_description(self):
+        """Publish a completed description; report whether scheduling can continue."""
         if self._pending is not None:
             future, header, observation_id, received_at = self._pending
             if not future.done():
-                return
+                return False
             self._pending = None
             try:
                 description = future.result()
@@ -141,11 +151,11 @@ class VlmNode(Node):
                     f'Scene unavailable: {safe_error}; {action}'
                 )
                 self._next_request = time.monotonic() + delay
-                return
+                return False
             self._next_request = time.monotonic() + self._interval
             if time.monotonic() - received_at > self._max_age:
                 self.get_logger().warning('Discarded an outdated cloud result')
-                return
+                return False
             message = SceneObservation()
             message.header = header
             message.observation_id = observation_id
@@ -153,6 +163,10 @@ class VlmNode(Node):
             message.description = description
             self._publisher.publish(message)
             self.get_logger().info(description)
+        return True
+
+    def _submit_latest_frame(self):
+        """Schedule one fresh frame when the cloud interval permits."""
         if self._latest is None or time.monotonic() < self._next_request:
             return
         image, header, received_at = self._latest
