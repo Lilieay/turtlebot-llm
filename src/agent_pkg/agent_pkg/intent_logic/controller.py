@@ -90,6 +90,8 @@ class IntentController:
         self._cancel_requested = False
         self._recovery_future = None
         self._recovery_deadline = 0.0
+        self._recovery_attempts = 0
+        self._next_recovery_at = math.inf
 
     def _check_clock(self) -> bool:
         now = self._now_ns()
@@ -190,7 +192,7 @@ class IntentController:
             self._ready_after_ns = max(self._now_ns(), self._navigation.stamp_ns if self._navigation else 0)
         self._active = None
         self._cancel_requested = False
-        self._recovery_future = None
+        self._discard_recovery_query()
 
     def request_cancel(self) -> tuple[bool, str]:
         """Cancel this client's request; terminal confirmation is still required."""
@@ -218,6 +220,10 @@ class IntentController:
             return False, 'Action is still in progress; cancel it and await terminal confirmation'
         if self._recovery_future is not None:
             return False, 'Outcome query pending; do not resend'
+        self._next_recovery_at = self._monotonic() + 10.0
+        return self._begin_outcome_query()
+
+    def _begin_outcome_query(self):
         try:
             self._recovery_future = self._navigation_action.lookup_outcome()
             self._recovery_deadline = self._monotonic() + 5.0
@@ -226,18 +232,39 @@ class IntentController:
             self._logger.warning(f'Outcome query unavailable ({type(exc).__name__})')
             return False, 'Outcome unresolved; inspect Robot, no automatic retry'
 
+    def _auto_recover(self):
+        # Read the existing request's outcome; never retry send() or cancel it.
+        if (self._recovery_future is not None or self._recovery_attempts >= 6
+                or self._monotonic() < self._next_recovery_at):
+            return
+        self._recovery_attempts += 1
+        self._next_recovery_at = self._monotonic() + min(30, 5 * 2 ** self._recovery_attempts)
+        self._logger.info(
+            f'Querying unresolved Action outcome request_id={self._active.request.request_id} '
+            f'attempt={self._recovery_attempts}/6; no Goal resend')
+        self._begin_outcome_query()
+
+    def _discard_recovery_query(self):
+        future, self._recovery_future = self._recovery_future, None
+        if future is None or future.done():
+            return
+        discard = getattr(self._navigation_action, 'discard_outcome', None)
+        try:
+            if discard is not None:
+                discard(future)
+            else:
+                future.cancel()
+        except Exception as exc:
+            self._logger.warning(f'Outcome query cleanup failed ({type(exc).__name__})')
+            future.cancel()
+
     def _poll_recovery(self, active):
         future = self._recovery_future
         if future is None:
             return False
         if not future.done():
             if self._monotonic() > self._recovery_deadline:
-                self._recovery_future = None
-                discard = getattr(self._navigation_action, 'discard_outcome', None)
-                if discard is not None:
-                    discard(future)
-                else:
-                    future.cancel()
+                self._discard_recovery_query()
             return False
         self._recovery_future = None
         try:
@@ -253,6 +280,9 @@ class IntentController:
     def _uncertain(self, message: str) -> None:
         active = self._active
         self._logger.error(message + '; blocked, no automatic retry')
+        if active.phase is not Phase.UNCERTAIN:
+            self._recovery_attempts = 0
+            self._next_recovery_at = self._monotonic() + 2.0
         active.phase = Phase.UNCERTAIN
         active.wait_deadline = math.inf
 
@@ -282,6 +312,9 @@ class IntentController:
             return
         if active.result_future is not None and active.result_future.done():
             self._finish_action_result(active)
+            return
+        if active.phase is Phase.UNCERTAIN:
+            self._auto_recover()
             return
         if self._monotonic() >= active.wait_deadline:
             if active.phase is Phase.SENDING:
@@ -406,5 +439,6 @@ class IntentController:
         if self._closed:
             return
         self._closed = True
+        self._discard_recovery_query()
         self._worker.shutdown(wait=True, cancel_futures=True)
         self._model.close()

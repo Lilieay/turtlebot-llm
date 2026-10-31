@@ -11,7 +11,7 @@
                 <metatrafficUnicastLocatorList>
                   <locator>
                     <udpv4>
-                      <address>10.208.101.194</address>
+                      <address>172.16.15.12</address>
                       <port>11811</port>
                     </udpv4>
                   </locator>

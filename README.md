@@ -1,9 +1,42 @@
 # TurtleBot3 LLM workspace
 
-การเชื่อมหุ่นจริงปัจจุบันใช้ **Tailscale** คำสั่ง intent, subtitle และ Backend อยู่ด้านบนของเอกสารนี้ คำสั่ง LAN เป็นทางเลือกสำหรับเครือข่ายภายใน
+## เครือข่ายล่าสุดที่ใช้วันงาน: LAN (30 ตุลาคม 2026)
+
+ฝั่ง Robot เปลี่ยนจาก Tailscale มาใช้ Discovery Server `172.16.15.12:11811`, domain 30 ให้ใช้ LAN profile ให้ตรงกันทุก process การ source ใน Terminal ใหม่ไม่เปลี่ยน environment ของ Backend/Intent/Subtitle ที่เปิดค้างไว้ ต้องหยุดชุดเดิมเมื่อไม่มีงานค้างแล้วเปิดใหม่
+
+เมื่อให้ Backend ดูแล Intent/Subtitle อัตโนมัติ เปิดเพียง Backend ไม่เปิด node ซ้อน:
+
+```bash
+cd ~/ros2_ws/Mobile-Web-Voice-Text-Controller-Physical-and-Immersive-AI-
+unset TURTLEBOT_SETUP_SCRIPT TURTLEBOT_FASTDDS_PROFILE ROBOT_SUPER_CLIENT_XML
+MANAGE_AGENT_NODES=true bash booth_web_controller/run_robot.sh 172.16.15.12
+```
+
+ค่าข้างต้นไม่เขียนทับ `.env` หาก IP หน้างานเปลี่ยนให้ใช้ IP ใหม่ สคริปต์ Tailscale ด้านล่างยังเก็บไว้เป็นทางเลือก แต่ใช้เมื่อฝั่ง Robot กลับมาเปิด Tailscale profile เดียวกันเท่านั้น เลือก Friendly ใหม่หลัง restart Subtitle
+
+ตรวจแบบไม่ส่ง Goal จาก Terminal แยก:
+
+```bash
+cd ~/ros2_ws/turtlebot-llm
+unset TURTLEBOT_FASTDDS_PROFILE ROBOT_SUPER_CLIENT_XML
+export TURTLEBOT_ROBOT_IP=172.16.15.12
+source ./setup_demo_auto_ip.sh robot
+python3 tools/robot_vm_link_probe.py --samples 10 --timeout 5 --warmup-sec 2
+```
+
+ผล probe ผ่านไม่แทนการยืนยันหุ่นเดินจริง ต้องเห็น heartbeat ใหม่, timestamp อยู่ในขอบเขต และหุ่นพร้อมด้วย
+
+
+การเชื่อมหุ่นจริงหน้างานปัจจุบันใช้ **LAN** ตามหัวข้อด้านล่าง คำสั่ง Tailscale ยังเก็บไว้สำหรับกรณีฝั่ง Robot เปิด profile นั้น
 
 ระบบ ROS 2 Jazzy สำหรับแปลคำสั่งภาษาไทยเป็นปลายทาง A/B/C/D ส่ง Action ให้ TurtleBot3 และสร้าง subtitle จากสถานะ Robot กับคำบรรยายภาพ VLM ใช้ Ubuntu 24.04, Python 3.12 และ Bash
 
+
+## อัปเดตหลังงาน 31 ตุลาคม 2026
+
+เพิ่มการสอบถามผล Action ที่ไม่แน่นอนอัตโนมัติแบบจำกัดรอบ โดยใช้ terminal outcome ของ request เดิมเท่านั้น ไม่ส่ง Goal ซ้ำและไม่ปลดล็อกจาก READY อย่างเดียว เก็บกวาดคำขออ่านผลเมื่อ timeout, งานจบ หรือปิด node มี manual recovery เดิมเป็น fallback รายละเอียดอยู่ในหัวข้อกู้ผล Action ด้านล่าง
+
+ตัวแก้นี้ช่วยกู้จากคำตอบที่หาย ไม่ได้แก้เครือข่ายหรือนาฬิกาของทุกเครื่อง และไม่ทำให้ Bridge ที่ยังไม่ได้เปิดกลายเป็นพร้อมใช้งาน หลังอัปเดตให้ build `agent_pkg` ก่อนเปิด Intent ใหม่ตามปกติ
 
 ## รุ่นปล่อยใช้งาน 30 ตุลาคม 2026
 
@@ -612,6 +645,14 @@ python3 -c 'import time; print(time.time_ns())'
 
 อย่าเพิ่ม freshness หรือข้าม readiness เพื่อกลบอาการ ต้องตรวจ Action result, heartbeat และ Nav2 log ให้รู้จุดที่ค้างก่อน
 
+### เมื่อ Windows/WSL เวลาช้าจน Robot state ถูกปฏิเสธ
+
+หาก Intent แสดง `robot_state_unknown; source_age_sec=None` ทั้งที่ Backend รับ Robot state สดอยู่ ให้เทียบเวลาที่รับกับ source stamp ด้วย อย่าดู `System clock synchronized: yes` อย่างเดียว WSL อาจแสดงค่านี้ขณะ NTP service ไม่ทำงาน และ Windows อาจ sync ครั้งล่าสุดนานแล้ว
+
+ตรวจจาก PowerShell ด้วย `w32tm /query /status` และ `w32tm /stripchart /computer:time.windows.com /samples:3 /dataonly` หากพบ offset เกิน tolerance ให้เปิด PowerShell แบบ Administrator แล้วรัน `w32tm /resync` จากนั้นใน WSL รัน `sudo hwclock -s` (หากไม่มีคำสั่ง ให้ติดตั้ง `sudo apt install util-linux-extra` ก่อน) รอ heartbeat ใหม่และตรวจ source age ซ้ำ หากคำสั่งล้มเหลวให้ตรวจ Windows Time/NTP แทนการเพิ่ม tolerance หากเวลายังคลาด ให้ตรวจ `timedatectl timesync-status` และบริการ NTP ของ WSL แยกจาก Windows; เปิดได้ด้วย `sudo timedatectl set-ntp true` แล้วตรวจค่ากับ heartbeat ใหม่อีกครั้ง ห้ามเปลี่ยนเวลาย้อนหลังระหว่างงานนำทาง
+
+นาฬิกาตรงกันไม่ได้แปลว่าหุ่นพร้อมเดิน: ต้องได้รับสถานะพร้อมใหม่และมี Action server ด้วย ถ้า source phase เป็น NOT_READY ให้ทีม Robot ตรวจ Bridge/Nav2 ต่อ ไม่ข้าม readiness
+
 ### เลือก clock skew tolerance ตอนเริ่ม node
 
 ค่าเริ่มต้นคือ 0.15 วินาที หากต้องการใช้ 0.6 วินาทีชั่วคราว ให้หยุดชุดเดิมเมื่อไม่มี Goal ค้าง แล้วเปิดแทนด้วยคำสั่งเดียว:
@@ -647,7 +688,11 @@ ros2 service call /guide/cancel_navigation std_srvs/srv/Trigger '{}'
 
 ข้อความตรงตัว `หยุด`, `หยุดก่อน`, `หยุดหุ่น`, `stop`, `cancel`, `ยกเลิก` ข้าม inference และขอยกเลิกเช่นกัน ต้องรอ terminal result ยืนยัน การส่งคำขอยกเลิกไม่ได้ยืนยันว่าหุ่นหยุดแล้ว และไม่ใช่ hardware emergency stop
 
-หาก controller เป็น UNCERTAIN เพราะผล Action หาย ให้สอบถามผลเดิม:
+หาก controller เป็น UNCERTAIN เพราะคำตอบรับหรือผล Action หาย ระบบจะเริ่มอ่าน `/robot/navigation_outcome` อัตโนมัติหลัง 2 วินาที สูงสุด 6 ครั้ง เว้นระยะ 10, 20 แล้วไม่เกิน 30 วินาทีต่อครั้ง แต่ละ query รอไม่เกิน 5 วินาที การกู้ผลไม่ส่ง Goal ซ้ำ ไม่สั่ง cancel และปลดงานเฉพาะ terminal outcome ของ request เดิมเมื่อ VM ไม่มี active navigation จากนั้นต้องรอ readiness ใหม่ หากครบจำนวนแล้วยังยืนยันไม่ได้ จะคงล็อกไว้และใช้ manual recovery ได้ตามเดิม
+
+หลังอัปเดตให้ build `agent_pkg` และ restart เฉพาะ Intent เมื่อยืนยันว่าไม่มีงานค้าง คำสั่งรัน Tailscale เดิมไม่เปลี่ยน
+
+หากต้องการสอบถามผลเดิมด้วยมือ:
 
 ```bash
 ros2 service call /guide/recover_navigation std_srvs/srv/Trigger '{}'

@@ -997,3 +997,167 @@ def test_600ms_option_preserves_150ms_backward_jump_detection(make_controller):
 def test_invalid_clock_skew_constructor_fails_before_worker(make_controller, value):
     with pytest.raises(ValueError, match='clock_skew_ns'):
         make_controller(clock_skew_ns=value)
+
+
+def test_uncertain_action_automatically_queries_terminal_outcome_without_resend(make_controller):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    lookup = Future()
+    queries = []
+    nav.lookup_outcome = lambda: queries.append('query') or lookup
+    nav.decode_outcome = lambda future, request_id: future.result()
+    clock.elapsed += 6
+    c.poll()
+    assert not queries
+    clock.elapsed += 2
+    c.poll()
+    assert queries == ['query']
+    lookup.set_result(SimpleNamespace(terminal=True, status=4, error_code=0))
+    c.poll()
+    assert c._active is None
+    assert len(nav.sent) == 1
+    assert not c._robot_ready()
+    clock.now_ns += 1
+    publish_ready(c, clock.now_ns)
+    assert c._robot_ready()
+
+
+@pytest.mark.parametrize('response', [None, SimpleNamespace(terminal=False)])
+def test_automatic_outcome_query_keeps_uncertain_without_terminal_evidence(make_controller, response):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    queries = []
+    def query():
+        future = Future()
+        future.set_result(response)
+        queries.append(future)
+        return future
+    nav.lookup_outcome = query
+    nav.decode_outcome = lambda future, request_id: future.result()
+    clock.elapsed += 6
+    c.poll()
+    for _ in range(50):
+        clock.elapsed += 31
+        c.poll()
+        c.poll()
+    assert len(queries) == 6
+    assert c._active.phase is Phase.UNCERTAIN
+    assert len(nav.sent) == 1
+    # Manual recovery remains available after the automatic budget is exhausted.
+    c.recover()
+    assert len(queries) == 7
+
+
+def test_automatic_query_times_out_and_discards_only_its_readonly_future(make_controller):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    lookups, discarded = [], []
+    def query():
+        future = Future()
+        lookups.append(future)
+        return future
+    nav.lookup_outcome = query
+    nav.discard_outcome = lambda future: discarded.append(future) or future.cancel()
+    clock.elapsed += 6
+    c.poll()
+    clock.elapsed += 2
+    c.poll()
+    clock.elapsed += 6
+    c.poll()
+    assert discarded == lookups
+    assert lookups[0].cancelled()
+    assert not nav.goal_future.cancelled()
+    assert c._active.phase is Phase.UNCERTAIN
+    assert len(nav.sent) == 1
+
+
+def test_unavailable_outcome_service_has_bounded_attempts(make_controller):
+    c, nav, clock = make_controller()
+    calls = []
+    def unavailable():
+        calls.append('query')
+        raise RuntimeError('not discovered')
+    nav.lookup_outcome = unavailable
+    c.receive_request(user_request())
+    finish_inference(c)
+    clock.elapsed += 6
+    c.poll()
+    for _ in range(50):
+        clock.elapsed += 31
+        c.poll()
+    assert len(calls) == 6
+    assert c._active.phase is Phase.UNCERTAIN
+    assert len(nav.sent) == 1
+
+
+def test_late_action_response_discards_pending_outcome_query_without_canceling_goal(make_controller):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    lookup = Future()
+    nav.lookup_outcome = lambda: lookup
+    clock.elapsed += 6
+    c.poll()
+    clock.elapsed += 2
+    c.poll()
+    nav.goal_future.set_result(None)  # late rejection is itself terminal evidence
+    c.poll()
+    assert c._active is None
+    assert lookup.cancelled()
+    assert not nav.goal_future.cancelled()
+    assert len(nav.sent) == 1
+
+
+def test_automatic_recovery_waits_between_queries_and_shutdown_discards_only_read_query(make_controller):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    lookups = []
+    def query():
+        future = Future()
+        lookups.append(future)
+        return future
+    nav.lookup_outcome = query
+    nav.decode_outcome = lambda future, request_id: future.result()
+    clock.elapsed += 6
+    c.poll()
+    clock.elapsed += 2
+    c.poll()
+    lookups[0].set_result(None)
+    c.poll()
+    for _ in range(20):
+        c.poll()
+    assert len(lookups) == 1
+    clock.elapsed += 9
+    c.poll()
+    assert len(lookups) == 1
+    clock.elapsed += 1
+    c.poll()
+    assert len(lookups) == 2
+    c.close()
+    assert lookups[1].cancelled()
+    assert not nav.goal_future.cancelled()
+    assert len(nav.sent) == 1
+
+
+def test_recovery_cleanup_failure_does_not_crash_terminal_release(make_controller):
+    c, nav, clock = make_controller()
+    c.receive_request(user_request())
+    finish_inference(c)
+    lookup = Future()
+    nav.lookup_outcome = lambda: lookup
+    def fail_discard(future):
+        raise RuntimeError('transport unavailable')
+    nav.discard_outcome = fail_discard
+    clock.elapsed += 6
+    c.poll()
+    clock.elapsed += 2
+    c.poll()
+    nav.goal_future.set_result(None)
+    c.poll()
+    assert c._active is None
+    assert lookup.cancelled()
+    assert len(nav.sent) == 1
