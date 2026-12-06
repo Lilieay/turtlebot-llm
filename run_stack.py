@@ -4,24 +4,13 @@
 import argparse
 import os
 import signal
-import socket
 import subprocess
 import sys
 import time
 
+from ai_interfaces.ws_hub import WsHubServer
+
 VALID_COMPONENTS = ('hub', 'intent', 'subtitle', 'mock_robot', 'vlm')
-
-
-def _wait_for_port(host: str, port: int, timeout_sec: float = 5.0) -> None:
-    connect_host = '127.0.0.1' if host in ('0.0.0.0', '::', '') else host
-    deadline = time.monotonic() + timeout_sec
-    while time.monotonic() < deadline:
-        try:
-            with socket.create_connection((connect_host, port), timeout=0.2):
-                return
-        except OSError:
-            time.sleep(0.05)
-    raise RuntimeError(f'WebSocket hub did not listen on {connect_host}:{port}')
 
 
 def _terminate_processes(processes: list[subprocess.Popen]) -> None:
@@ -69,13 +58,7 @@ def main(args=None) -> int:
         print(f'Unknown or empty components: {unknown or components}', file=sys.stderr)
         return 2
 
-    if parsed.ws_url is not None:
-        ws_url = parsed.ws_url
-    elif 'hub' in components:
-        ws_url = f'ws://127.0.0.1:{parsed.port}'
-    else:
-        ws_url = os.environ.get('TB3_WS_URL', f'ws://127.0.0.1:{parsed.port}')
-
+    hub: WsHubServer | None = None
     processes: list[subprocess.Popen] = []
 
     def _stop_handler(signum, frame):
@@ -84,16 +67,17 @@ def main(args=None) -> int:
     signal.signal(signal.SIGINT, _stop_handler)
     if hasattr(signal, 'SIGTERM'):
         signal.signal(signal.SIGTERM, _stop_handler)
+    if hasattr(signal, 'SIGBREAK'):
+        signal.signal(signal.SIGBREAK, _stop_handler)
 
     try:
         if 'hub' in components:
-            hub_cmd = [
-                sys.executable, '-m', 'ai_interfaces.ws_hub',
-                '--host', parsed.host,
-                '--port', str(parsed.port),
-            ]
-            processes.append(subprocess.Popen(hub_cmd))
-            _wait_for_port(parsed.host, parsed.port)
+            hub = WsHubServer(host=parsed.host, port=parsed.port)
+            bound_url = hub.start_background()
+            print(f'WebSocket hub listening on ws://{parsed.host}:{parsed.port}', flush=True)
+            ws_url = parsed.ws_url or bound_url
+        else:
+            ws_url = parsed.ws_url or os.environ.get('TB3_WS_URL', f'ws://127.0.0.1:{parsed.port}')
 
         node_commands = {
             'mock_robot': [
@@ -115,12 +99,14 @@ def main(args=None) -> int:
                 '--ws-url', ws_url,
             ],
         }
-        for name in components:
-            if name == 'hub':
-                continue
+        node_names = [name for name in components if name != 'hub']
+        for name in node_names:
             processes.append(subprocess.Popen(node_commands[name]))
 
         while True:
+            if not processes:
+                time.sleep(0.2)
+                continue
             for proc in processes:
                 code = proc.poll()
                 if code is not None:
@@ -130,6 +116,8 @@ def main(args=None) -> int:
         return 0
     finally:
         _terminate_processes(processes)
+        if hub is not None:
+            hub.stop()
 
 
 if __name__ == '__main__':
