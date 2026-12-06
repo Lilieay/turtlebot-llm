@@ -1,4 +1,4 @@
-"""Check typed requests on ROS and bounded transport failure behavior."""
+"""Check typed requests over WebSocket and bounded transport failure behavior."""
 
 import time
 from types import SimpleNamespace
@@ -7,22 +7,20 @@ from uuid import UUID
 
 import pytest
 
-rclpy = pytest.importorskip('rclpy')
-Context = pytest.importorskip('rclpy.context').Context
-SingleThreadedExecutor = pytest.importorskip('rclpy.executors').SingleThreadedExecutor
-Node = pytest.importorskip('rclpy.node').Node
-UserRequest = pytest.importorskip('ai_interfaces.msg').UserRequest
-
-from agent_pkg.testing import text_input_node  # noqa: E402, I100
+from agent_pkg.testing import text_input_node
+from ai_interfaces import ws_node
+from ai_interfaces.msg import UserRequest
+from ai_interfaces.types import ExternalShutdownException
+from ai_interfaces.ws_node import SingleThreadedWsExecutor, WsContext, WsNode
 
 
 def test_official_receiver_gets_two_original_texts_with_unique_request_ids():
     """Receive official requests with separate UUIDs and tracing metadata."""
-    context = Context()
-    rclpy.init(context=context)
+    context = WsContext()
+    ws_node.init(context=context)
     sender = text_input_node.TextInputNode(context=context)
-    receiver = Node('text_input_receiver', context=context)
-    executor = SingleThreadedExecutor(context=context)
+    receiver = WsNode('text_input_receiver', context=context)
+    executor = SingleThreadedWsExecutor(context=context)
     executor.add_node(receiver)
     received = []
     subscription = receiver.create_subscription(
@@ -56,15 +54,17 @@ def test_official_receiver_gets_two_original_texts_with_unique_request_ids():
 
 
 def publisher_stub(monkeypatch, *, subscribers=1):
-    """Replace transport boundaries without initializing a ROS graph."""
+    """Replace transport boundaries without opening WebSocket connections."""
     publisher = Mock(topic_name='/remapped/user_request')
     publisher.get_subscription_count.return_value = subscribers
     logger = Mock()
     node = SimpleNamespace(
-        context=SimpleNamespace(get_domain_id=lambda: 87), _publisher=publisher,
+        context=SimpleNamespace(get_domain_id=lambda: 87),
+        _ws_url='ws://127.0.0.1:8765',
+        _publisher=publisher,
         get_logger=lambda: logger,
     )
-    monkeypatch.setattr(text_input_node.rclpy, 'ok', lambda *, context: True)
+    monkeypatch.setattr(text_input_node.ws_node, 'ok', lambda *, context: True)
     return node, publisher, logger
 
 
@@ -82,7 +82,7 @@ def test_blank_text_does_not_publish_or_allocate_a_request(monkeypatch, text):
 
 
 def test_missing_subscriber_stops_after_five_seconds_without_sending(monkeypatch):
-    """Bound discovery independently of ROS time and never queue stale input."""
+    """Bound discovery independently of wall time and never queue stale input."""
     node, publisher, logger = publisher_stub(monkeypatch, subscribers=0)
     elapsed = [0.0]
     waits = []
@@ -104,7 +104,7 @@ def test_missing_subscriber_stops_after_five_seconds_without_sending(monkeypatch
     message = logger.warning.call_args.args[0]
     assert 'not sent' in message
     assert '/remapped/user_request' in message
-    assert 'ROS domain 87' in message
+    assert 'ws://127.0.0.1:8765' in message
     assert 'Start intent_node' in message
 
 
@@ -130,7 +130,7 @@ def test_discovery_publishes_original_text_once_receiver_is_available(monkeypatc
 def test_publish_reports_local_publication_without_waiting_or_retrying(monkeypatch):
     """Publish once and direct the operator to the receiver's own log."""
     node, publisher, logger = publisher_stub(monkeypatch)
-    publisher.wait_for_all_acked.side_effect = AssertionError('must not wait for DDS acks')
+    publisher.wait_for_all_acked.side_effect = AssertionError('must not wait for acks')
     assert text_input_node.TextInputNode.publish_text(node, 'go home') is True
     publisher.publish.assert_called_once()
     publisher.wait_for_all_acked.assert_not_called()
@@ -143,19 +143,19 @@ def test_publish_reports_local_publication_without_waiting_or_retrying(monkeypat
 
 
 @pytest.mark.parametrize('ending', [
-    EOFError, KeyboardInterrupt, text_input_node.ExternalShutdownException,
+    EOFError, KeyboardInterrupt, ExternalShutdownException,
 ])
 def test_interactive_exit_cleans_up_after_repeated_input(monkeypatch, ending):
-    """Skip blank lines, send input, then destroy the node and ROS context."""
+    """Skip blank lines, send input, then destroy the node and context."""
     node = SimpleNamespace(
         context=object(), publish_text=Mock(), destroy_node=Mock(),
     )
     initialized = [False]
     init = Mock(side_effect=lambda **kwargs: initialized.__setitem__(0, True))
     shutdown = Mock(side_effect=lambda: initialized.__setitem__(0, False))
-    monkeypatch.setattr(text_input_node.rclpy, 'init', init)
-    monkeypatch.setattr(text_input_node.rclpy, 'ok', lambda **kwargs: initialized[0])
-    monkeypatch.setattr(text_input_node.rclpy, 'shutdown', shutdown)
+    monkeypatch.setattr(text_input_node.ws_node, 'init', init)
+    monkeypatch.setattr(text_input_node.ws_node, 'ok', lambda **kwargs: initialized[0])
+    monkeypatch.setattr(text_input_node.ws_node, 'shutdown', shutdown)
     monkeypatch.setattr(text_input_node, 'TextInputNode', lambda: node)
     monkeypatch.setattr('builtins.input', Mock(side_effect=[' ', 'พาไปบูธคอม', ending()]))
     text_input_node.main()
@@ -184,9 +184,9 @@ def test_invalid_utf8_input_is_skipped_before_the_next_valid_line(
     initialized = [False]
     init = Mock(side_effect=lambda **kwargs: initialized.__setitem__(0, True))
     shutdown = Mock(side_effect=lambda: initialized.__setitem__(0, False))
-    monkeypatch.setattr(text_input_node.rclpy, 'init', init)
-    monkeypatch.setattr(text_input_node.rclpy, 'ok', lambda **kwargs: initialized[0])
-    monkeypatch.setattr(text_input_node.rclpy, 'shutdown', shutdown)
+    monkeypatch.setattr(text_input_node.ws_node, 'init', init)
+    monkeypatch.setattr(text_input_node.ws_node, 'ok', lambda **kwargs: initialized[0])
+    monkeypatch.setattr(text_input_node.ws_node, 'shutdown', shutdown)
     monkeypatch.setattr(text_input_node, 'TextInputNode', lambda: node)
     read_input = Mock(side_effect=[invalid_input, 'พาไปบูธคอม', EOFError()])
     monkeypatch.setattr('builtins.input', read_input)
@@ -197,25 +197,24 @@ def test_invalid_utf8_input_is_skipped_before_the_next_valid_line(
     warning = logger.warning.call_args.args[0]
     assert 'UTF-8' in warning
     assert 'not sent' in warning
-    assert 'stty iutf8' in warning
     node.destroy_node.assert_called_once()
     shutdown.assert_called_once()
     assert not initialized[0]
 
 
 def test_external_shutdown_is_not_repeated_during_cleanup(monkeypatch):
-    """Destroy the input node even when ROS has already shut down."""
+    """Destroy the input node even when WebSocket context has already shut down."""
     node = SimpleNamespace(context=object(), destroy_node=Mock())
     active = [True]
 
     def interrupted_input(_):
         active[0] = False
-        raise text_input_node.ExternalShutdownException()
+        raise ExternalShutdownException()
 
     shutdown = Mock()
-    monkeypatch.setattr(text_input_node.rclpy, 'init', lambda **kwargs: None)
-    monkeypatch.setattr(text_input_node.rclpy, 'ok', lambda **kwargs: active[0])
-    monkeypatch.setattr(text_input_node.rclpy, 'shutdown', shutdown)
+    monkeypatch.setattr(text_input_node.ws_node, 'init', lambda **kwargs: None)
+    monkeypatch.setattr(text_input_node.ws_node, 'ok', lambda **kwargs: active[0])
+    monkeypatch.setattr(text_input_node.ws_node, 'shutdown', shutdown)
     monkeypatch.setattr(text_input_node, 'TextInputNode', lambda: node)
     monkeypatch.setattr('builtins.input', interrupted_input)
     text_input_node.main()

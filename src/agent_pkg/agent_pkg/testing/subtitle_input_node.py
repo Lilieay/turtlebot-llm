@@ -1,4 +1,4 @@
-"""Publish interactive Robot and VLM samples without sending Robot Actions."""
+"""Publish interactive Robot and VLM samples over WebSocket without Robot Actions."""
 
 from uuid import uuid4
 
@@ -6,10 +6,10 @@ from agent_pkg.catalog.destinations import CATALOG
 from agent_pkg.catalog.settings import NAVIGATION_STATE_TOPIC, SCENE_TOPIC
 from agent_pkg.catalog.subtitles import NAVIGATION_PHRASES
 from agent_pkg.intent_logic.policy import NANOSECONDS
+from ai_interfaces import ws_node
 from ai_interfaces.msg import NavigationState, SceneObservation
-import rclpy
-from rclpy.executors import ExternalShutdownException
-from rclpy.node import Node
+from ai_interfaces.types import ExternalShutdownException
+from ai_interfaces.ws_node import WsNode
 
 HELP = (
     '/nav NAVIGATING A | /nav ARRIVED B | '
@@ -19,7 +19,7 @@ HELP = (
 )
 
 
-class SubtitleInputNode(Node):
+class SubtitleInputNode(WsNode):
     """Send local test observations, with no background Robot heartbeat."""
 
     def __init__(self, **node_kwargs):
@@ -30,7 +30,7 @@ class SubtitleInputNode(Node):
         )
         self._scene_publisher = self.create_publisher(SceneObservation, SCENE_TOPIC, 10)
         self.get_logger().info(
-            f'Subtitle input in ROS domain {self.context.get_domain_id()}.\n{HELP}'
+            f'Subtitle input connected to {self._ws_url}.\n{HELP}'
         )
 
     def publish_navigation(self, phase: str, destination_id: str = '') -> bool:
@@ -109,19 +109,19 @@ class SubtitleInputNode(Node):
 
 
 def main(args=None):
-    """Read UTF-8 commands until EOF, Ctrl+C, /quit, or ROS shutdown."""
-    rclpy.init(args=args)
+    """Read UTF-8 commands until EOF, Ctrl+C, /quit, or WebSocket shutdown."""
+    ws_node.init(args=args)
     node = None
     try:
         node = SubtitleInputNode()
-        while rclpy.ok(context=node.context):
+        while ws_node.ok(context=node.context):
             try:
                 text = input('ซับ > ')
                 text.encode('utf-8')
             except UnicodeError:
                 node.get_logger().warning(
                     'Invalid UTF-8 input; line not sent. Check the terminal '
-                    'UTF-8 locale and run `stty iutf8` before restarting.'
+                    'UTF-8 encoding before restarting.'
                 )
                 continue
             if not node.handle_line(text):
@@ -131,8 +131,8 @@ def main(args=None):
     finally:
         if node is not None:
             node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        if ws_node.ok():
+            ws_node.shutdown()
 
 
 if __name__ == '__main__':

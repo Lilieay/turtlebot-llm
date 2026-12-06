@@ -1,16 +1,16 @@
-"""Publish typed requests without running the intent pipeline."""
+"""Publish typed requests over WebSocket without running the intent pipeline."""
 
 import time
 from uuid import uuid4
 
 from agent_pkg.catalog.settings import USER_REQUEST_TOPIC
+from ai_interfaces import ws_node
 from ai_interfaces.msg import UserRequest
-import rclpy
-from rclpy.executors import ExternalShutdownException
-from rclpy.node import Node
+from ai_interfaces.types import ExternalShutdownException
+from ai_interfaces.ws_node import WsNode
 
 
-class TextInputNode(Node):
+class TextInputNode(WsNode):
     """Send one request per nonblank line to the official input topic."""
 
     def __init__(self, **node_kwargs):
@@ -21,7 +21,7 @@ class TextInputNode(Node):
         )
         self.get_logger().info(
             f'Text input publishes to {self._publisher.topic_name} '
-            f'in ROS domain {self.context.get_domain_id()}.'
+            f'over WebSocket ({self._ws_url}).'
         )
 
     def publish_text(self, text) -> bool:
@@ -30,19 +30,19 @@ class TextInputNode(Node):
             return False
         discovery_deadline = time.monotonic() + 5.0
         while (
-            rclpy.ok(context=self.context)
+            ws_node.ok(context=self.context)
             and self._publisher.get_subscription_count() == 0
             and time.monotonic() < discovery_deadline
         ):
             time.sleep(0.1)
         if (
-            not rclpy.ok(context=self.context)
+            not ws_node.ok(context=self.context)
             or self._publisher.get_subscription_count() == 0
         ):
             self.get_logger().warning(
-                f'No subscriber on {self._publisher.topic_name} in ROS domain '
-                f'{self.context.get_domain_id()}; text not sent. '
-                'Start intent_node in the same domain and check ROS remapping.'
+                f'No subscriber on {self._publisher.topic_name} at '
+                f'{self._ws_url}; text not sent. '
+                'Start intent_node on the same WebSocket hub.'
             )
             return False
         request = UserRequest()
@@ -58,19 +58,19 @@ class TextInputNode(Node):
 
 
 def main(args=None):
-    """Read repeated lines until EOF, Ctrl+C, or ROS shutdown."""
-    rclpy.init(args=args)
+    """Read repeated lines until EOF, Ctrl+C, or WebSocket shutdown."""
+    ws_node.init(args=args)
     node = None
     try:
         node = TextInputNode()
-        while rclpy.ok(context=node.context):
+        while ws_node.ok(context=node.context):
             try:
                 text = input('ข้อความ > ')
                 text.encode('utf-8')
             except UnicodeError:
                 node.get_logger().warning(
                     'Invalid UTF-8 input; line not sent. Check the terminal '
-                    'UTF-8 locale and run `stty iutf8` before restarting.'
+                    'UTF-8 encoding before restarting.'
                 )
                 continue
             if text.strip():
@@ -80,8 +80,8 @@ def main(args=None):
     finally:
         if node is not None:
             node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        if ws_node.ok():
+            ws_node.shutdown()
 
 
 if __name__ == '__main__':

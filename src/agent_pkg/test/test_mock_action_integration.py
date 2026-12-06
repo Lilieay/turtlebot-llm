@@ -1,4 +1,4 @@
-"""Run real generated messages and Actions against the heartbeat mock."""
+"""Run WebSocket messages and Actions against the heartbeat mock."""
 
 import re
 import time
@@ -6,24 +6,15 @@ from unittest.mock import Mock
 
 import pytest
 
-rclpy = pytest.importorskip('rclpy')
-GoalStatus = pytest.importorskip('action_msgs.msg').GoalStatus
-ActionClient = pytest.importorskip('rclpy.action').ActionClient
-Context = pytest.importorskip('rclpy.context').Context
-SingleThreadedExecutor = pytest.importorskip('rclpy.executors').SingleThreadedExecutor
-Node = pytest.importorskip('rclpy.node').Node
-Parameter = pytest.importorskip('rclpy.parameter').Parameter
-GuideToDestination = pytest.importorskip('ai_interfaces.action').GuideToDestination
-_messages = pytest.importorskip('ai_interfaces.msg')
-NavigationState = _messages.NavigationState
-UserRequest = _messages.UserRequest
-IntentResult = _messages.IntentResult
-Subtitle = _messages.Subtitle
-
-from agent_pkg.intent_node import IntentNode  # noqa: E402, I100
-from agent_pkg.subtitle_node import SubtitleNode  # noqa: E402
-from agent_pkg.testing.mock_robot import MockRobot  # noqa: E402
-from agent_pkg.testing.text_input_node import TextInputNode  # noqa: E402
+from agent_pkg.intent_node import IntentNode
+from agent_pkg.subtitle_node import SubtitleNode
+from agent_pkg.testing.mock_robot import MockRobot
+from agent_pkg.testing.text_input_node import TextInputNode
+from ai_interfaces import ws_node
+from ai_interfaces.action import GoalStatus, GuideToDestination
+from ai_interfaces.msg import IntentResult, NavigationState, Subtitle, UserRequest
+from ai_interfaces.types import Parameter
+from ai_interfaces.ws_node import SingleThreadedWsExecutor, WsActionClient, WsContext, WsNode
 
 
 class OfflineModel:
@@ -50,7 +41,7 @@ def spin_until(executor, predicate, timeout=5.0):
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         executor.spin_once(timeout_sec=0.02)
-    assert predicate(), 'ROS event did not complete before the test deadline'
+    assert predicate(), 'WebSocket event did not complete before the test deadline'
 
 
 def action_goal(request_id, destination):
@@ -63,9 +54,9 @@ def action_goal(request_id, destination):
 
 
 def test_official_text_request_action_heartbeat_return_to_a_and_cancel():
-    context = Context()
-    rclpy.init(context=context)
-    executor = SingleThreadedExecutor(context=context)
+    context = WsContext()
+    ws_node.init(context=context)
+    executor = SingleThreadedWsExecutor(context=context)
     model = OfflineModel([
         '{"kind":"navigate","destination":"A"}',
         '{"kind":"navigate","destination":"B"}',
@@ -75,8 +66,8 @@ def test_official_text_request_action_heartbeat_return_to_a_and_cancel():
         Parameter('trip_duration_sec', value=0.5),
     ])
     sender = TextInputNode(context=context)
-    observer = Node('intent_integration_observer', context=context)
-    client = ActionClient(observer, GuideToDestination, '/guide/navigate')
+    observer = WsNode('intent_integration_observer', context=context)
+    client = WsActionClient(observer, GuideToDestination, '/guide/navigate')
     states = []
     subscription = observer.create_subscription(
         NavigationState, '/robot/navigation_state', states.append, 10,
@@ -195,16 +186,16 @@ def test_official_text_request_action_heartbeat_return_to_a_and_cancel():
     assert model.closed
 
 
-def test_robot_busy_request_reaches_subtitle_through_real_ros_path(monkeypatch):
+def test_robot_busy_request_reaches_subtitle_through_ws_path(monkeypatch):
     """Verify admission failure flows through IntentResult into Subtitle."""
-    context = Context()
-    rclpy.init(context=context)
-    executor = SingleThreadedExecutor(context=context)
+    context = WsContext()
+    ws_node.init(context=context)
+    executor = SingleThreadedWsExecutor(context=context)
     model = OfflineModel()
     intent = IntentNode(model=model, context=context)
     subtitles = SubtitleNode(context=context)
-    sender = Node('busy_path_source', context=context)
-    observer = Node('busy_path_observer', context=context)
+    sender = WsNode('busy_path_source', context=context)
+    observer = WsNode('busy_path_observer', context=context)
     send = Mock(side_effect=AssertionError('busy request must not send an Action'))
     monkeypatch.setattr(intent.navigation, 'send', send)
     state_publisher = sender.create_publisher(
@@ -282,13 +273,13 @@ def test_robot_busy_request_reaches_subtitle_through_real_ros_path(monkeypatch):
 def test_official_text_input_interprets_repeated_requests_without_robot(
     response, outcome, monkeypatch, capfd,
 ):
-    context = Context()
-    rclpy.init(context=context)
-    executor = SingleThreadedExecutor(context=context)
+    context = WsContext()
+    ws_node.init(context=context)
+    executor = SingleThreadedWsExecutor(context=context)
     model = OfflineModel(response)
     intent = IntentNode(model=model, context=context)
     sender = TextInputNode(context=context)
-    observer = Node('intent_without_robot_observer', context=context)
+    observer = WsNode('intent_without_robot_observer', context=context)
     results = []
     result_subscription = observer.create_subscription(
         IntentResult, '/guide/intent_result', results.append, 10,
@@ -354,14 +345,14 @@ def test_official_text_input_interprets_repeated_requests_without_robot(
 def test_intent_result_topic_reports_model_decision(
     response, status, destination, message, error_code,
 ):
-    """Publish each decision through ROS and retain its request metadata."""
-    context = Context()
-    rclpy.init(context=context)
-    executor = SingleThreadedExecutor(context=context)
+    """Publish each decision over WebSocket and retain its request metadata."""
+    context = WsContext()
+    ws_node.init(context=context)
+    executor = SingleThreadedWsExecutor(context=context)
     model = OfflineModel(response)
     intent = IntentNode(model=model, context=context)
     sender = TextInputNode(context=context)
-    observer = Node('intent_result_observer', context=context)
+    observer = WsNode('intent_result_observer', context=context)
     results = []
     requests = []
     subscription = observer.create_subscription(

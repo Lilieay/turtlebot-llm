@@ -1,25 +1,23 @@
-"""Verify Action encoding and decoding with real generated ROS types."""
+"""Verify Action encoding and decoding with WebSocket wire types."""
 
 from concurrent.futures import Future
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-pytest.importorskip('rclpy')
-GoalStatus = pytest.importorskip('action_msgs.msg').GoalStatus
-GuideToDestination = pytest.importorskip('ai_interfaces.action').GuideToDestination
-
-from agent_pkg.catalog.destinations import Destination  # noqa: E402, I100
-from agent_pkg.commands import navigation_action  # noqa: E402
-from agent_pkg.intent_logic.policy import Request  # noqa: E402
+from agent_pkg.catalog.destinations import Destination
+from agent_pkg.commands import navigation_action
+from agent_pkg.intent_logic.policy import Request
+from ai_interfaces.action import GoalStatus, GuideToDestination
 
 
 @pytest.fixture
 def action(monkeypatch):
     client = Mock()
     factory = Mock(return_value=client)
-    monkeypatch.setattr(navigation_action, 'ActionClient', factory)
+    monkeypatch.setattr(navigation_action, 'WsActionClient', factory)
     clock = Mock()
     clock.now.return_value.nanoseconds = 1_234_567_890
     node = SimpleNamespace(get_clock=lambda: clock)
@@ -41,6 +39,7 @@ def completed(value):
     (Destination.A, 'A'),
     (Destination.B, 'B'),
     (Destination.C, 'C'),
+    (Destination.D, 'D'),
 ])
 def test_send_returns_original_future_for_approved_goal(action, destination, destination_id):
     adapter, client = action
@@ -99,7 +98,7 @@ def test_goal_rejection_does_not_request_a_result(action):
 ])
 def test_result_decodes_terminal_status_and_robot_error_code(action, status):
     adapter, _ = action
-    response = GuideToDestination.Impl.GetResultService.Response(
+    response = GuideToDestination.GetResultResponse(
         status=status, result=GuideToDestination.Result(error_code=7),
     )
     assert adapter.receive_result(completed(response)) == navigation_action.ActionOutcome(
@@ -115,7 +114,7 @@ def test_result_decodes_terminal_status_and_robot_error_code(action, status):
 ])
 def test_nonterminal_status_does_not_claim_a_known_outcome(action, status):
     adapter, _ = action
-    response = GuideToDestination.Impl.GetResultService.Response(status=status)
+    response = GuideToDestination.GetResultResponse(status=status)
     assert adapter.receive_result(completed(response)) == navigation_action.ActionOutcome(
         terminal=False, status=status, error_code=0,
     )
@@ -151,31 +150,36 @@ def test_send_failure_propagates_without_retry(action):
     client.send_goal_async.assert_called_once()
 
 
-
 def test_cancel_before_acceptance_is_forwarded_once_handle_arrives(action):
     adapter, _ = action
     adapter.send(Request('id', 'session', 'A'), Destination.A)
     assert adapter.request_cancel() is None
-    handle = SimpleNamespace(accepted=True, get_result_async=Mock(return_value=Future()), cancel_goal_async=Mock())
+    handle = SimpleNamespace(
+        accepted=True, get_result_async=Mock(return_value=Future()), cancel_goal_async=Mock(),
+    )
     adapter.receive_goal(completed(handle))
     handle.cancel_goal_async.assert_called_once_with()
 
 
 def test_cancel_after_acceptance_targets_owned_handle(action):
     adapter, _ = action
-    handle = SimpleNamespace(accepted=True, get_result_async=Mock(return_value=Future()), cancel_goal_async=Mock())
+    handle = SimpleNamespace(
+        accepted=True, get_result_async=Mock(return_value=Future()), cancel_goal_async=Mock(),
+    )
     adapter.receive_goal(completed(handle))
     assert adapter.request_cancel() is handle.cancel_goal_async.return_value
     handle.cancel_goal_async.assert_called_once_with()
 
 
 def test_recovery_rejects_other_id_or_active_motion(action):
-    import json
     adapter, _ = action
+
     def snapshot(active, request_id):
         return completed(SimpleNamespace(success=True, message=json.dumps({
             'active_request_id': active,
-            'outcomes': [{'request_id': request_id, 'status': 6, 'error_code': 20}]})))
+            'outcomes': [{'request_id': request_id, 'status': 6, 'error_code': 20}],
+        })))
+
     assert adapter.decode_outcome(snapshot('', 'different'), 'owned') is None
     assert adapter.decode_outcome(snapshot('owned', 'owned'), 'owned') is None
     assert adapter.decode_outcome(snapshot('', 'owned'), 'owned').terminal

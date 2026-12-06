@@ -200,10 +200,10 @@ class WsPublisher:
 
     def publish(self, message: Any) -> None:
         payload = message.to_dict() if hasattr(message, 'to_dict') else message
-        self._node._publish(self.topic_name, payload, retain=self._retain)
+        self._node._ws_publish(self.topic_name, payload, retain=self._retain)
 
     def get_subscription_count(self) -> int:
-        return self._node._topic_subscriber_count(self.topic_name)
+        return self._node._ws_topic_subscriber_count(self.topic_name)
 
     def wait_for_all_acked(self, timeout_sec: float = 0.0) -> bool:
         return True
@@ -929,11 +929,11 @@ class WsNode:
         with self._state_lock:
             return self._topic_meta.get(topic, (0, 0))[0]
 
-    def _topic_subscriber_count(self, topic: str) -> int:
+    def _ws_topic_subscriber_count(self, topic: str) -> int:
         with self._state_lock:
             return self._topic_meta.get(topic, (0, 0))[1]
 
-    def _publish(self, topic: str, data: dict[str, Any], *, retain: bool) -> None:
+    def _ws_publish(self, topic: str, data: dict[str, Any], *, retain: bool) -> None:
         self._send_frame({
             'op': 'publish',
             'topic': topic,

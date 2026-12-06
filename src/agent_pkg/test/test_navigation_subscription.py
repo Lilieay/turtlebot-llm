@@ -1,14 +1,10 @@
-"""Recover a silent ROS reader without restarting the navigation owner."""
+"""Recover a silent WebSocket reader without restarting the navigation owner."""
 
 from unittest.mock import Mock
 
-import pytest
-
-pytest.importorskip('rclpy')
-NavigationState = pytest.importorskip('ai_interfaces.msg').NavigationState
-
-from agent_pkg.input.ros_input import RosInput  # noqa: E402
-from agent_pkg.intent_logic.policy import RobotState  # noqa: E402
+from agent_pkg.input.ws_input import WsInput
+from agent_pkg.intent_logic.policy import RobotState
+from ai_interfaces.msg import NavigationState
 
 
 def make_input():
@@ -16,7 +12,7 @@ def make_input():
     node = Mock()
     node.create_subscription.side_effect = lambda *args: object()
     controller = Mock()
-    inputs = RosInput(node, controller, monotonic=lambda: now[0])
+    inputs = WsInput(node, controller, monotonic=lambda: now[0])
     return inputs, node, controller, now
 
 

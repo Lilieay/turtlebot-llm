@@ -1,5 +1,6 @@
-"""Bridge Robot state and VLM scene messages to VR subtitles."""
+"""Bridge Robot state and VLM scene messages to VR subtitles over WebSocket."""
 
+import argparse
 import math
 import re
 
@@ -13,21 +14,20 @@ from agent_pkg.catalog.subtitles import (
 )
 from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns
 from agent_pkg.subtitle_logic.composer import SubtitleComposer
+from agent_pkg.subtitle_logic.dialogue import MAX_INPUT_LENGTH, RequestContexts, WordingJob
 from agent_pkg.subtitle_logic.models import (
     Caption, NavigationSnapshot, RequestNotice, SceneSnapshot,
 )
-from agent_pkg.subtitle_logic.dialogue import MAX_INPUT_LENGTH, RequestContexts, WordingJob
 from agent_pkg.subtitle_logic.provider import SubtitleModel
 from agent_pkg.subtitle_logic.worker import WordingWorker
+from ai_interfaces import ws_node
 from ai_interfaces.msg import IntentResult, NavigationState, SceneObservation, Subtitle, UserRequest
-import rclpy
-from rcl_interfaces.msg import SetParametersResult
-from rclpy.executors import ExternalShutdownException
-from rclpy.node import Node
+from ai_interfaces.types import ExternalShutdownException, Parameter, SetParametersResult
+from ai_interfaces.ws_node import WsNode
 
 
-class SubtitleNode(Node):
-    """Keep ROS conversion at the boundary and composition in one owner."""
+class SubtitleNode(WsNode):
+    """Keep WebSocket conversion at the boundary and composition in one owner."""
 
     def __init__(self, *, subtitle_model=None, **node_kwargs) -> None:
         """Create the composer, subscriptions, publisher, and expiry timer."""
@@ -248,19 +248,25 @@ class SubtitleNode(Node):
 
 
 def main(args=None) -> None:
-    """Run all composer access in the default single-threaded executor."""
-    rclpy.init(args=args)
+    """Run all composer access in the single-threaded WebSocket executor."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--subtitle-mode', default=None)
+    known, remaining = parser.parse_known_args(args)
+    overrides = []
+    if known.subtitle_mode is not None:
+        overrides.append(Parameter('subtitle_mode', known.subtitle_mode))
+    ws_node.init(args=remaining)
     node = None
     try:
-        node = SubtitleNode()
-        rclpy.spin(node)
+        node = SubtitleNode(parameter_overrides=overrides or None)
+        ws_node.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         if node is not None:
             node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        if ws_node.ok():
+            ws_node.shutdown()
 
 
 if __name__ == '__main__':

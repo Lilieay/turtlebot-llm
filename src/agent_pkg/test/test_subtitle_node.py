@@ -1,29 +1,19 @@
-"""Exercise generated ROS messages through the real subtitle bridge."""
+"""Exercise WebSocket messages through the real subtitle bridge."""
 
 from copy import deepcopy
 import time
 
 import pytest
 
-rclpy = pytest.importorskip('rclpy')
-Context = pytest.importorskip('rclpy.context').Context
-SingleThreadedExecutor = pytest.importorskip('rclpy.executors').SingleThreadedExecutor
-Node = pytest.importorskip('rclpy.node').Node
-Parameter = pytest.importorskip('rclpy.parameter').Parameter
-InvalidParameterTypeException = pytest.importorskip(
-    'rclpy.exceptions',
-).InvalidParameterTypeException
-_messages = pytest.importorskip('ai_interfaces.msg')
-NavigationState = _messages.NavigationState
-SceneObservation = _messages.SceneObservation
-Subtitle = _messages.Subtitle
-IntentResult = _messages.IntentResult
-
-from agent_pkg.catalog.settings import INTENT_RESULT_TOPIC  # noqa: E402
-from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES  # noqa: E402
-from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns  # noqa: E402, I100
-from agent_pkg.subtitle_node import SubtitleNode  # noqa: E402
-from agent_pkg.testing.subtitle_input_node import SubtitleInputNode  # noqa: E402
+from agent_pkg.catalog.settings import INTENT_RESULT_TOPIC
+from agent_pkg.catalog.subtitles import REQUEST_FAILURE_MESSAGES
+from agent_pkg.intent_logic.policy import NANOSECONDS, timestamp_ns
+from agent_pkg.subtitle_node import SubtitleNode
+from agent_pkg.testing.subtitle_input_node import SubtitleInputNode
+from ai_interfaces import ws_node
+from ai_interfaces.msg import IntentResult, NavigationState, SceneObservation, Subtitle
+from ai_interfaces.types import InvalidParameterTypeException, Parameter
+from ai_interfaces.ws_node import SingleThreadedWsExecutor, WsContext, WsNode
 
 
 def spin_until(executor, predicate, timeout=5.0):
@@ -31,7 +21,7 @@ def spin_until(executor, predicate, timeout=5.0):
     deadline = time.monotonic() + timeout
     while not predicate() and time.monotonic() < deadline:
         executor.spin_once(timeout_sec=0.02)
-    assert predicate(), 'ROS event did not complete before the test deadline'
+    assert predicate(), 'WebSocket event did not complete before the test deadline'
 
 
 def spin_for(executor, duration):
@@ -42,11 +32,12 @@ def spin_for(executor, duration):
 
 
 @pytest.fixture
-def ros_subtitles():
-    """Connect the bridge, sample input, and observer in one real ROS context."""
-    context = Context()
-    rclpy.init(context=context)
-    executor = SingleThreadedExecutor(context=context)
+def ws_subtitles():
+    """Connect the bridge, sample input, and observer over one WebSocket hub."""
+    context = WsContext()
+    ws_node.init(context=context)
+    executor = SingleThreadedWsExecutor(context=context)
+
     class OfflineModel:
         def complete(self, job):
             return ''
@@ -60,7 +51,7 @@ def ros_subtitles():
         Parameter('subtitle_max_ttl_sec', value=1.0),
     ])
     sender = SubtitleInputNode(context=context)
-    observer = Node('subtitle_test_observer', context=context)
+    observer = WsNode('subtitle_test_observer', context=context)
     captions = []
     states = []
     scenes = []
@@ -94,8 +85,8 @@ def ros_subtitles():
         context.shutdown()
 
 
-def test_actual_messages_select_one_caption_and_clear(ros_subtitles):
-    executor, bridge, sender, captions, states, scenes = ros_subtitles
+def test_actual_messages_select_one_caption_and_clear(ws_subtitles):
+    executor, bridge, sender, captions, states, scenes = ws_subtitles
     assert sender.publish_scene('ภาพเก่า', old=True)
     spin_until(executor, lambda: len(scenes) == 1)
     spin_for(executor, 0.1)
@@ -158,8 +149,8 @@ def test_actual_messages_select_one_caption_and_clear(ros_subtitles):
     assert len(captions) == 6
 
 
-def test_robot_clock_skew_navigation_and_arrival_reach_ros_subscriber(ros_subtitles):
-    executor, bridge, sender, captions, _, _ = ros_subtitles
+def test_robot_clock_skew_navigation_and_arrival_reach_ws_subscriber(ws_subtitles):
+    executor, bridge, sender, captions, _, _ = ws_subtitles
     for phase, expected in [('NAVIGATING', 'กำลังพาไปจุด B (โซนการแพทย์)ครับ'),
                             ('ARRIVED', 'ถึงจุด B (โซนการแพทย์)แล้วครับ')]:
         message = NavigationState()
@@ -174,8 +165,8 @@ def test_robot_clock_skew_navigation_and_arrival_reach_ros_subscriber(ros_subtit
         assert timestamp_ns(captions[-1].stamp) < source
 
 
-def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles):
-    executor, bridge, sender, captions, states, scenes = ros_subtitles
+def test_invalid_source_timestamps_do_not_override_real_navigation(ws_subtitles):
+    executor, bridge, sender, captions, states, scenes = ws_subtitles
     baseline = len(captions)
     assert sender.publish_navigation('READY')
     spin_until(executor, lambda: len(states) == 1)
@@ -202,8 +193,8 @@ def test_invalid_source_timestamps_do_not_override_real_navigation(ros_subtitles
     assert all(caption.text != 'การนำทางขัดข้องครับ' for caption in captions)
 
 
-def test_failed_intent_result_publishes_fixed_notice_with_rejected_request_id(ros_subtitles):
-    executor, bridge, sender, captions, states, scenes = ros_subtitles
+def test_failed_intent_result_publishes_fixed_notice_with_rejected_request_id(ws_subtitles):
+    executor, bridge, sender, captions, states, scenes = ws_subtitles
     notice_publisher = sender.create_publisher(
         IntentResult, INTENT_RESULT_TOPIC, 10,
     )
@@ -220,8 +211,8 @@ def test_failed_intent_result_publishes_fixed_notice_with_rejected_request_id(ro
     assert captions[0].observation_id == ''
 
 
-def test_interactive_commands_publish_once_and_validate_inputs(ros_subtitles):
-    executor, bridge, sender, captions, states, scenes = ros_subtitles
+def test_interactive_commands_publish_once_and_validate_inputs(ws_subtitles):
+    executor, bridge, sender, captions, states, scenes = ws_subtitles
     assert sender.handle_line('')
     assert sender.handle_line('  ')
     assert sender.handle_line('/help')
@@ -263,30 +254,32 @@ def test_interactive_commands_publish_once_and_validate_inputs(ros_subtitles):
 ])
 @pytest.mark.parametrize('value', [0.0, -1.0, float('inf'), float('nan'), True, 'invalid'])
 def test_subtitle_parameters_reject_nonpositive_nonfinite_and_wrong_types(name, value):
-    context = Context()
-    rclpy.init(context=context)
+    context = WsContext()
+    ws_node.init(context=context)
     try:
         with pytest.raises((ValueError, InvalidParameterTypeException)):
-            SubtitleNode(context=context, parameter_overrides=[Parameter(name, value=value)])
+            node = SubtitleNode(context=context, parameter_overrides=[Parameter(name, value=value)])
+            node.destroy_node()
     finally:
         context.shutdown()
 
 
 @pytest.mark.parametrize('value', [-1.0, float('inf'), float('nan'), True, 'invalid'])
 def test_navigation_clock_skew_rejects_invalid_parameter(value):
-    context = Context()
-    rclpy.init(context=context)
+    context = WsContext()
+    ws_node.init(context=context)
     try:
         with pytest.raises((ValueError, InvalidParameterTypeException)):
-            SubtitleNode(context=context, parameter_overrides=[
+            node = SubtitleNode(context=context, parameter_overrides=[
                 Parameter('subtitle_navigation_clock_skew_sec', value=value),
             ])
+            node.destroy_node()
     finally:
         context.shutdown()
 
 
-def test_runtime_mode_switch_preserves_default_and_rejects_unknown(ros_subtitles):
-    executor, bridge, sender, captions, states, scenes = ros_subtitles
+def test_runtime_mode_switch_preserves_default_and_rejects_unknown(ws_subtitles):
+    executor, bridge, sender, captions, states, scenes = ws_subtitles
     assert bridge.get_parameter('subtitle_mode').value == 'standard'
     assert bridge.set_parameters([Parameter('subtitle_mode', value='friendly')])[0].successful
     spin_for(executor, 0.05)

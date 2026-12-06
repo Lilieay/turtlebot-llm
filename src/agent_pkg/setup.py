@@ -4,26 +4,20 @@ package_name = 'agent_pkg'
 
 setup(
     name=package_name,
-    version='0.0.0',
+    version='0.2.0',
     packages=find_packages(exclude=['test']),
     package_data={'agent_pkg.testing.evaluation': ['*.json']},
-    data_files=[
-        ('share/ament_index/resource_index/packages',
-            ['resource/' + package_name]),
-        ('share/' + package_name, ['package.xml', 'README.md']),
-    ],
     install_requires=[
-        'setuptools',
+        'ai_interfaces',
         'groq',
         'httpx>=0.28,<1',
-        'anyio<4',
-        'python-dotenv'
+        'python-dotenv',
     ],
     zip_safe=True,
     maintainer='lilieay',
     maintainer_email='lilieay@todo.todo',
-    description='TODO: Package description',
-    license='TODO: License declaration',
+    description='Intent and subtitle pipeline over WebSocket transport',
+    license='MIT',
     extras_require={
         'test': [
             'pytest',

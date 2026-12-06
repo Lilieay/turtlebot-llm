@@ -1,21 +1,17 @@
-"""Verify intent decisions map to the shared ROS result message."""
+"""Verify intent decisions map to the shared IntentResult message."""
 
 from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip('rclpy')
-pytest.importorskip('ai_interfaces.msg')
-
-from agent_pkg.catalog.destinations import Destination  # noqa: E402
-from agent_pkg.intent_logic.interpreter import (  # noqa: E402
+from agent_pkg.catalog.destinations import Destination
+from agent_pkg.intent_logic.interpreter import (
     Clarify, Failed, Navigate, Unsupported,
 )
-from agent_pkg.intent_logic.policy import Request  # noqa: E402
-from agent_pkg.output.intent_result import IntentResultPublisher  # noqa: E402
-
-IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
-Time = pytest.importorskip('builtin_interfaces.msg').Time
+from agent_pkg.intent_logic.policy import Request
+from agent_pkg.output.intent_result import IntentResultPublisher
+from ai_interfaces.msg import IntentResult
+from ai_interfaces.types import Time
 
 
 class FakePublisher:
@@ -31,10 +27,10 @@ class FakePublisher:
 
 
 class FakeNode:
-    """Provide the ROS methods used to create and timestamp a publisher."""
+    """Provide the node methods used to create and timestamp a publisher."""
 
     def __init__(self):
-        """Initialize a fake ROS node."""
+        """Initialize a fake node."""
         self.publisher = FakePublisher()
         self.created = None
 
@@ -75,7 +71,7 @@ class FakeNode:
 def test_publish_maps_decisions_without_leaking_exception_type(
     decision, status, destination, message, error_code,
 ):
-    """Map one domain decision to a sanitized ROS result."""
+    """Map one domain decision to a sanitized IntentResult."""
     node = FakeNode()
     adapter = IntentResultPublisher(node)
     request = Request('request-1', 'session-1', 'พาไปบูธ')

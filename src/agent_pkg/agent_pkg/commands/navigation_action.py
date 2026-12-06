@@ -1,24 +1,22 @@
-"""Translate between intent data and the official navigation Action."""
+"""Translate between intent data and the WebSocket navigation Action."""
 
+from concurrent.futures import Future
 from dataclasses import dataclass
-import math
 import json
+import math
 
-from action_msgs.msg import GoalStatus
 from agent_pkg.catalog.destinations import Destination, DESTINATION_IDS
 from agent_pkg.catalog.settings import NAVIGATE_ACTION
 from agent_pkg.intent_logic.policy import Request
-from ai_interfaces.action import GuideToDestination
-from rclpy.action import ActionClient
-from rclpy.node import Node
-from rclpy.task import Future
-from rclpy.qos import QoSProfile
-from std_srvs.srv import Trigger
+from ai_interfaces.action import GoalStatus, GuideToDestination
+from ai_interfaces.srv import Trigger
+from ai_interfaces.types import QoSProfile
+from ai_interfaces.ws_node import WsActionClient, WsNode
 
 
 @dataclass(frozen=True)
 class ActionOutcome:
-    """Decoded status and error data without generated ROS messages."""
+    """Decoded status and error data without transport wire objects."""
 
     terminal: bool
     status: int
@@ -28,22 +26,24 @@ class ActionOutcome:
 class NavigationAction:
     """Provide stateless Action encoding and synchronous future decoding."""
 
-    def __init__(self, node: Node, goal_validity_sec: float = 30.0) -> None:
-        """Create the official navigation transport with ROS remapping."""
+    def __init__(self, node: WsNode, goal_validity_sec: float = 30.0) -> None:
+        """Create the WebSocket navigation transport."""
         if not math.isfinite(goal_validity_sec) or goal_validity_sec <= 0:
             raise ValueError('goal_validity_sec must be finite and positive')
         self._node = node
         self._handle = None
         self._cancel_on_accept = False
         self._goal_validity_ns = round(goal_validity_sec * 1_000_000_000)
-        self._client = ActionClient(
+        self._client = WsActionClient(
             node, GuideToDestination, NAVIGATE_ACTION,
             goal_service_qos_profile=QoSProfile(depth=64),
             result_service_qos_profile=QoSProfile(depth=64),
             cancel_service_qos_profile=QoSProfile(depth=64),
         )
-        self._outcome_client = (node.create_client(Trigger, '/robot/navigation_outcome')
-                                if hasattr(node, 'create_client') else None)
+        self._outcome_client = (
+            node.create_client(Trigger, '/robot/navigation_outcome')
+            if hasattr(node, 'create_client') else None
+        )
 
     def lookup_outcome(self):
         if self._outcome_client is None or not self._outcome_client.service_is_ready():
@@ -94,12 +94,7 @@ class NavigationAction:
         return self._client.send_goal_async(goal)
 
     def receive_goal(self, future: Future) -> Future | None:
-        """
-        Read a done goal-handle Future and return its result Future or None.
-
-        Call only after done() is true. Rejection returns None. Acceptance
-        requests the result immediately and returns the original ROS Future.
-        """
+        """Read a done goal-handle Future and return its result Future or None."""
         handle = future.result()
         if not handle.accepted:
             return None
@@ -110,12 +105,7 @@ class NavigationAction:
         return result
 
     def receive_result(self, future: Future) -> ActionOutcome:
-        """
-        Read a done result Future into ActionOutcome, preserving exceptions.
-
-        Call only after done() is true. Terminal is true only for a known
-        succeeded, canceled, or aborted status.
-        """
+        """Read a done result Future into ActionOutcome, preserving exceptions."""
         outcome = future.result()
         terminal = outcome.status in (
             GoalStatus.STATUS_SUCCEEDED,

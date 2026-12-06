@@ -1,12 +1,10 @@
-"""Verify the generated wire schemas and CDR payloads used by the pipeline."""
+"""Verify the wire schemas and JSON payloads used by the pipeline."""
 
 import pytest
 
-pytest.importorskip('rclpy')
-_serialization = pytest.importorskip('rclpy.serialization')
-GuideToDestination = pytest.importorskip('ai_interfaces.action').GuideToDestination
-UserRequest = pytest.importorskip('ai_interfaces.msg').UserRequest
-IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
+from ai_interfaces.action import GuideToDestination
+from ai_interfaces.msg import IntentResult, UserRequest, deserialize_message, serialize_message
+from ai_interfaces.types import Time
 
 
 @pytest.mark.parametrize('message_type,fields,values', [
@@ -18,7 +16,7 @@ IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
     (
         IntentResult,
         {
-            'stamp': 'builtin_interfaces/Time',
+            'stamp': 'Time',
             'request_id': 'string',
             'session_id': 'string',
             'status': 'uint8',
@@ -27,7 +25,7 @@ IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
             'error_code': 'string',
         },
         {
-            'stamp': pytest.importorskip('builtin_interfaces.msg').Time(sec=42),
+            'stamp': Time(sec=42),
             'request_id': 'visitor-1',
             'session_id': 'session-trace',
             'status': IntentResult.CLARIFY,
@@ -40,13 +38,11 @@ IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
         GuideToDestination.Goal,
         {
             'request_id': 'string', 'destination_id': 'string',
-            'valid_until': 'builtin_interfaces/Time',
+            'valid_until': 'Time',
         },
         {
             'request_id': 'visitor-1', 'destination_id': 'A',
-            'valid_until': pytest.importorskip('builtin_interfaces.msg').Time(
-                sec=42, nanosec=123,
-            ),
+            'valid_until': Time(sec=42, nanosec=123),
         },
     ),
     (
@@ -60,12 +56,12 @@ IntentResult = pytest.importorskip('ai_interfaces.msg').IntentResult
         {'distance_remaining_m': 1.25},
     ),
 ])
-def test_generated_fields_and_cdr_round_trip(message_type, fields, values):
+def test_generated_fields_and_json_round_trip(message_type, fields, values):
     """Round-trip every public Action payload and the accepted input message."""
     assert message_type.get_fields_and_field_types() == fields
     message = message_type(**values)
-    encoded = _serialization.serialize_message(message)
-    decoded = _serialization.deserialize_message(encoded, message_type)
+    encoded = serialize_message(message)
+    decoded = deserialize_message(encoded, message_type)
     assert type(decoded) is message_type
     assert decoded == message
     for name, value in values.items():

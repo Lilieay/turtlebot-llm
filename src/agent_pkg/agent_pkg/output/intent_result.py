@@ -1,4 +1,4 @@
-"""Publish intent decisions as the shared ROS interface message."""
+"""Publish intent decisions as the shared WebSocket interface message."""
 
 from agent_pkg.catalog.destinations import DESTINATION_IDS
 from agent_pkg.catalog.settings import INTENT_RESULT_TOPIC
@@ -8,15 +8,14 @@ from agent_pkg.intent_logic.interpreter import (
 from agent_pkg.intent_logic.policy import Request
 
 from ai_interfaces.msg import IntentResult
-
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from ai_interfaces.types import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
 
 class IntentResultPublisher:
-    """Convert domain decisions to the public ROS message."""
+    """Convert domain decisions to the public IntentResult message."""
 
     def __init__(self, node):
-        """Create the ROS publisher with reliable volatile delivery."""
+        """Create the publisher with reliable volatile delivery."""
         qos = QoSProfile(depth=10)
         qos.reliability = ReliabilityPolicy.RELIABLE
         qos.durability = DurabilityPolicy.VOLATILE

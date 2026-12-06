@@ -2,7 +2,7 @@
 
 from agent_pkg.catalog.destinations import DESTINATION_IDS
 from ai_interfaces.msg import IntentDispatch
-from rclpy.qos import QoSProfile
+from ai_interfaces.types import QoSProfile
 
 
 class IntentDispatchPublisher:

@@ -1,4 +1,4 @@
-"""Convert ROS input messages into controller data."""
+"""Convert WebSocket input messages into controller data."""
 
 import time
 
@@ -7,11 +7,11 @@ from agent_pkg.intent_logic.policy import (
     Request, RobotState, timestamp_ns,
 )
 from ai_interfaces.msg import NavigationState, UserRequest
-from rclpy.qos import QoSProfile
+from ai_interfaces.types import QoSProfile
 
 
-class RosInput:
-    """Own ROS subscriptions and preserve their source metadata."""
+class WsInput:
+    """Own WebSocket topic subscriptions and preserve their source metadata."""
 
     def __init__(self, node, controller, *, monotonic=time.monotonic):
         """Connect official inputs to one controller and logger."""
@@ -37,7 +37,7 @@ class RosInput:
         )
 
     def check_navigation_subscription(self):
-        """Rejoin discovery after silence without resetting Action ownership."""
+        """Rejoin topic subscription after silence without resetting Action ownership."""
         now = self._monotonic()
         silence = now - self._last_state_received
         if self._closed or silence < 5.0 or now - self._last_reader_retry < 10.0:
@@ -58,7 +58,7 @@ class RosInput:
         self._waiting_for_state = True
 
     def close(self):
-        """Stop reader recovery before the controller and ROS node close."""
+        """Stop reader recovery before the controller and node close."""
         self._closed = True
         self._reader_timer.cancel()
 

@@ -1,25 +1,22 @@
-"""Verify the real ROS bridge converts messages and delegates lifecycle."""
+"""Verify the WebSocket bridge converts messages and delegates lifecycle."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-rclpy = pytest.importorskip('rclpy')
-Context = pytest.importorskip('rclpy.context').Context
-Parameter = pytest.importorskip('rclpy.parameter').Parameter
-_messages = pytest.importorskip('ai_interfaces.msg')
-NavigationState = _messages.NavigationState
-UserRequest = _messages.UserRequest
-
-from agent_pkg import intent_node  # noqa: E402, I100
-from agent_pkg.intent_logic.policy import Request, RobotState  # noqa: E402
+from agent_pkg import intent_node
+from agent_pkg.intent_logic.policy import Request, RobotState
+from ai_interfaces import ws_node
+from ai_interfaces.msg import NavigationState, UserRequest
+from ai_interfaces.types import Parameter
+from ai_interfaces.ws_node import WsContext
 
 
 @pytest.fixture
 def make_node(monkeypatch):
-    context = Context()
-    rclpy.init(context=context)
+    context = WsContext()
+    ws_node.init(context=context)
     created = []
 
     def make(**kwargs):
@@ -152,7 +149,6 @@ def test_action_still_closes_when_controller_close_raises(make_node):
         node.close()
     assert node._timer.is_canceled()
     assert calls == ['controller', 'navigation']
-
 
 
 def test_clock_option_is_exposed_and_wired_as_read_only(make_node):

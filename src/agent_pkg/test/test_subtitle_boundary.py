@@ -1,4 +1,4 @@
-"""Drive the real node methods with an offline ROS boundary double, never ROS init."""
+"""Drive the real node methods with an offline boundary double, never live sockets."""
 
 import ast
 from pathlib import Path
@@ -68,13 +68,13 @@ class BoundaryNode:
 
 @pytest.fixture
 def bridge():
-    # Compile the actual class unchanged while substituting only its ROS boundary.
+    # Compile the actual class unchanged while substituting only its WebSocket boundary.
     path = Path(__file__).parents[1] / 'agent_pkg/subtitle_node.py'
     tree = ast.parse(path.read_text())
     cls = next(item for item in tree.body if isinstance(item, ast.ClassDef))
     namespace = dict(globals())
     namespace.update(vars(settings))
-    namespace.update(SetParametersResult=SimpleNamespace, Node=BoundaryNode, IntentResult=Message, NavigationState=Message,
+    namespace.update(SetParametersResult=SimpleNamespace, WsNode=BoundaryNode, IntentResult=Message, NavigationState=Message,
                      SceneObservation=Message, Subtitle=Message, UserRequest=Message)
     exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), 'exec'), namespace)
     release, started = Event(), Event()
