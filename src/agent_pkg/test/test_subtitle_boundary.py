@@ -68,6 +68,7 @@ class BoundaryNode:
 
 @pytest.fixture
 def bridge():
+    # Compile the actual class unchanged while substituting only its WebSocket boundary.
     path = Path(__file__).parents[1] / 'agent_pkg/subtitle_node.py'
     tree = ast.parse(path.read_text())
     cls = next(item for item in tree.body if isinstance(item, ast.ClassDef))

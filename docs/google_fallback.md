@@ -1,10 +1,10 @@
 # Google fallback เมื่อ Groq เต็มโควตา
 
-โค้ดอยู่บน branch `feat/google-model-fallback` แยกจากฐาน `afd0ac8` (`feat/llm-subtitle-dialogue`) ไม่ต้องเปลี่ยน topic, ROS interfaces, Backend หรือสคริปต์รันจริง
+ฟีเจอร์นี้สลับไปใช้ Google Gemini REST เมื่อ Groq คืน HTTP 429 โดยไม่ต้องเปลี่ยน WebSocket topics, `ai_interfaces` schemas หรือ Backend
 
 ## เปิดใช้งาน
 
-เพิ่มใน `.env` ของ `~/ros2_ws/turtlebot-llm` โดยเก็บ Groq สองบัญชีเดิม:
+เพิ่มใน `.env` ที่ root ของ `turtlebot-llm` โดยเก็บ Groq สองบัญชีเดิม:
 
 ```dotenv
 GROQ_API_KEY=คีย์_Groq_สำหรับ_intent
@@ -49,31 +49,19 @@ Google ใช้โควตาร่วมกันจริง การเว
 
 หากไม่ตั้ง `GROQ_SUBTITLE_API_KEY` subtitle จะไม่เรียก API ใด ๆ แม้เปิด Google fallback; ฟีเจอร์นี้สำรองเมื่อ Groq เต็มโควตา ไม่ใช่การเลือก Google เป็นตัวหลัก
 
-## Build และรันด้วยสคริปต์เดิม
+## ติดตั้งและรัน
 
-สำหรับเครื่องที่ติดตั้งไว้แล้ว ให้ติดตั้ง dependency HTTP โดยตรง (เป็น dependency ที่ Groq ใช้อยู่แล้ว) แล้ว build เฉพาะแพ็กเกจ:
+ติดตั้งแพ็กเกจใน `.venv` ตาม [README หลัก](../README.md) (รองรับ Windows, macOS และ Linux) จากนั้นเปิด `intent_node` และ `subtitle_node` ใหม่ผ่าน `run_stack.py` เมื่อไม่มี Goal ค้างอยู่ ไม่ต้อง restart Backend เพื่อโหลด provider และไม่แก้ฝั่งหุ่น
 
 ```bash
-cd ~/ros2_ws/turtlebot-llm
-source /opt/ros/jazzy/setup.bash
-source install-colcon/setup.bash
-source .venv/bin/activate
-python -m pip install 'httpx>=0.28,<1'
-colcon --log-base log-colcon build --build-base build-colcon \
-  --install-base install-colcon --packages-select agent_pkg
+python run_stack.py --components hub,intent,subtitle
 ```
-
-เมื่อไม่มี Goal ค้างและพร้อมเปลี่ยนชุดรัน ให้เปิด intent/subtitle ใหม่ด้วยคำสั่ง Tailscale เดิมใน [README หลัก](../README.md) ไม่ต้อง restart Backend เพื่อโหลด provider และไม่แก้ฝั่งหุ่น อย่าสร้าง node ซ้อนกับชุดเดิม
 
 ## ทดสอบ API โดยไม่ส่งคำสั่งหุ่น
 
-ตัวตรวจโหลด source จาก repo โดยตรง จึงลองก่อน build ได้ ใช้ข้อความสมมติ ไม่มี ROS init และไม่ส่ง Goal แต่มีการใช้โควตา API จริง:
+ตัวตรวจโหลด source จาก repo โดยตรง ใช้ข้อความสมมติ ไม่เปิด WebSocket hub และไม่ส่ง Goal แต่มีการใช้โควตา API จริง:
 
 ```bash
-cd ~/ros2_ws/turtlebot-llm
-source /opt/ros/jazzy/setup.bash
-source install-colcon/setup.bash
-source .venv/bin/activate
 python tools/model_fallback_probe.py --task both
 ```
 

@@ -106,7 +106,7 @@ class IntentController:
             self._navigation = None
             self._state_received_at = -math.inf
             self._ready_after_ns = 0
-            self._logger.warning('ROS clock moved backward; waiting for fresh Robot state')
+            self._logger.warning('System clock moved backward; waiting for fresh Robot state')
         return not jumped
 
     def receive_navigation_state(self, state: RobotState) -> None:
