@@ -58,3 +58,6 @@ log-colcon/
 
 # Local backup created when selecting the current Robot VM IP
 /config/*.autoip.bak
+
+# Python packaging metadata
+*.egg-info/

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai_interfaces"
+version = "0.2.0"
+description = "Cross-platform message schemas and WebSocket bus for turtlebot-llm"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "websockets>=14,<17",
+]
+
+[project.scripts]
+tb3-ws-hub = "ai_interfaces.ws_hub:main"
+tb3-ws = "ai_interfaces.cli:main"
