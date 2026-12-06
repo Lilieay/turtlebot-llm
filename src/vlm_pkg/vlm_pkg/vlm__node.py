@@ -1,4 +1,4 @@
-"""Publish Qwen Cloud scene descriptions using the team's ROS interfaces."""
+"""Publish Qwen Cloud scene descriptions over WebSocket."""
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -6,26 +6,22 @@ import math
 import time
 from uuid import uuid4
 
-from ai_interfaces.msg import SceneObservation
+from ai_interfaces import ws_node
+from ai_interfaces.msg import Image, SceneObservation
+from ai_interfaces.types import ExternalShutdownException, Header, qos_profile_sensor_data
+from ai_interfaces.ws_node import WsNode
 import cv2
-from cv_bridge import CvBridge
-import rclpy
-from rclpy.executors import ExternalShutdownException
-from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Image
-from std_msgs.msg import Header
 
 from vlm_pkg.cloud import CloudError, describe_frame
 from vlm_pkg.config import load_api_key
 
 
-class VlmNode(Node):
+class VlmNode(WsNode):
     """Keep the latest camera frame and allow one cloud request at a time."""
 
-    def __init__(self):
-        """Configure ROS resources, cleaning up even if startup fails."""
-        super().__init__('vlm_node')
+    def __init__(self, **node_kwargs):
+        """Configure WebSocket resources, cleaning up even if startup fails."""
+        super().__init__('vlm_node', **node_kwargs)
         self._timer = None
         self._camera = None
         self._executor = None
@@ -60,7 +56,6 @@ class VlmNode(Node):
         self._model = self.get_parameter('model').value
         if not self._model.strip():
             raise ValueError('model must not be empty')
-        self._bridge = CvBridge()
         self._latest = None
         self._pending = None
         self._enabled = True
@@ -94,7 +89,7 @@ class VlmNode(Node):
 
     def _describe(self, image):
         if isinstance(image, Image):
-            image = self._bridge.imgmsg_to_cv2(image, desired_encoding='bgr8')
+            image = image.to_bgr()
         return describe_frame(image, self._key, self._model)
 
     def _tick(self):
@@ -195,16 +190,16 @@ class VlmNode(Node):
 
 
 def main(args=None):
-    """Start the ROS executor and clean up on Control+C or context shutdown."""
-    rclpy.init(args=args)
+    """Start the WebSocket executor and clean up on Control+C or context shutdown."""
+    ws_node.init(args=args)
     node = None
     try:
         node = VlmNode()
-        rclpy.spin(node)
+        ws_node.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         if node is not None:
             node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        if ws_node.ok():
+            ws_node.shutdown()

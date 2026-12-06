@@ -1,4 +1,4 @@
-"""Test node lifecycle with ROS transport doubles."""
+"""Test VlmNode lifecycle with WebSocket transport doubles."""
 
 from concurrent.futures import Future
 import importlib.util
@@ -15,7 +15,7 @@ from vlm_pkg.cloud import CloudError
 
 @pytest.fixture
 def runtime(monkeypatch):
-    """Import the real node using isolated ROS API doubles, never real keys."""
+    """Import the real node using isolated WebSocket API doubles, never real keys."""
     overrides = {}
     instances = []
 
@@ -27,12 +27,16 @@ def runtime(monkeypatch):
     class Image:
         def __init__(self):
             self.header = Header()
+            self.to_bgr = Mock(return_value=np.zeros((4, 4, 3), np.uint8))
 
     class SceneObservation:
         pass
 
-    class Node:
-        def __init__(self, name):
+    class ExternalShutdownException(Exception):
+        pass
+
+    class WsNode:
+        def __init__(self, name, **kwargs):
             self.parameters = {}
             self.logger = Mock()
             self.publisher = Mock()
@@ -79,52 +83,46 @@ def runtime(monkeypatch):
             self.jobs.append((fn, image, future))
             return future
 
-    modules = {
-        'rclpy': {
-            'init': Mock(),
-            'spin': Mock(),
-            'ok': lambda: True,
-            'shutdown': Mock(),
-        },
-        'rclpy.node': {'Node': Node},
-        'rclpy.qos': {'qos_profile_sensor_data': object()},
-        'rclpy.executors': {
-            'ExternalShutdownException': type(
-                'ExternalShutdownException', (Exception,), {}
-            )
-        },
-        'ai_interfaces': {},
-        'ai_interfaces.msg': {'SceneObservation': SceneObservation},
-        'sensor_msgs': {},
-        'sensor_msgs.msg': {'Image': Image},
-        'std_msgs': {},
-        'std_msgs.msg': {'Header': Header},
-        'cv_bridge': {'CvBridge': Mock},
-    }
-    for name, attrs in modules.items():
-        module = ModuleType(name)
-        module.__dict__.update(attrs)
+    ws_node_mod = ModuleType('ai_interfaces.ws_node')
+    ws_node_mod.__dict__.update({
+        'WsNode': WsNode,
+        'init': Mock(),
+        'spin': Mock(),
+        'ok': lambda: True,
+        'shutdown': Mock(),
+    })
+    msg_mod = ModuleType('ai_interfaces.msg')
+    msg_mod.__dict__.update({'SceneObservation': SceneObservation, 'Image': Image})
+    types_mod = ModuleType('ai_interfaces.types')
+    types_mod.__dict__.update({
+        'Header': Header,
+        'ExternalShutdownException': ExternalShutdownException,
+        'qos_profile_sensor_data': object(),
+    })
+    root_mod = ModuleType('ai_interfaces')
+    root_mod.__dict__.update({'ws_node': ws_node_mod})
+    for name, module in (
+        ('ai_interfaces', root_mod),
+        ('ai_interfaces.ws_node', ws_node_mod),
+        ('ai_interfaces.msg', msg_mod),
+        ('ai_interfaces.types', types_mod),
+    ):
         monkeypatch.setitem(sys.modules, name, module)
+
     source = Path(__file__).parents[1] / 'vlm_pkg' / 'vlm__node.py'
-    spec = importlib.util.spec_from_file_location(
-        'vlm_node_under_test', source
-    )
+    spec = importlib.util.spec_from_file_location('vlm_node_under_test', source)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, 'ThreadPoolExecutor', Executor)
-    monkeypatch.setattr(
-        module, 'load_api_key', lambda *args: 'dummy-private-key'
-    )
+    monkeypatch.setattr(module, 'load_api_key', lambda *args: 'dummy-private-key')
     clock = [100.0]
-    # Replace this module's time reference without changing the global module.
-    monkeypatch.setattr(
-        module, 'time', SimpleNamespace(monotonic=lambda: clock[0])
-    )
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
     return SimpleNamespace(
         module=module,
         overrides=overrides,
         instances=instances,
         Image=Image,
+        ExternalShutdownException=ExternalShutdownException,
         clock=clock,
     )
 
@@ -249,7 +247,7 @@ def test_stale_cloud_result(runtime):
         ('model', ' '),
     ],
 )
-def test_invalid_startup_cleans_ros_node(runtime, name, value):
+def test_invalid_startup_cleans_node(runtime, name, value):
     """Invalid settings fail before resources leak."""
     runtime.overrides[name] = value
     with pytest.raises(ValueError):
@@ -297,7 +295,7 @@ def test_webcam_header_failure_and_cleanup(runtime, monkeypatch):
 
 
 def test_unavailable_webcam_cleanup(runtime, monkeypatch):
-    """Release the camera and ROS node when opening a webcam fails."""
+    """Release the camera and node when opening a webcam fails."""
     runtime.overrides['use_webcam'] = True
     camera = Mock()
     camera.isOpened.return_value = False
@@ -310,16 +308,14 @@ def test_unavailable_webcam_cleanup(runtime, monkeypatch):
     assert runtime.instances[-1].destroyed == 1
 
 
-def test_ros_image_conversion(runtime, monkeypatch):
-    """Use cv_bridge's BGR conversion before calling the cloud adapter."""
+def test_ws_image_conversion(runtime, monkeypatch):
+    """Decode Image payload to BGR before calling the cloud adapter."""
     node = runtime.module.VlmNode()
     describe = Mock(return_value='ด้านหน้ามีโต๊ะ')
     monkeypatch.setattr(runtime.module, 'describe_frame', describe)
     image = runtime.Image()
     assert node._describe(image) == 'ด้านหน้ามีโต๊ะ'
-    node._bridge.imgmsg_to_cv2.assert_called_once_with(
-        image, desired_encoding='bgr8'
-    )
+    image.to_bgr.assert_called_once_with()
     assert describe.call_args.args[1:] == (
         'dummy-private-key',
         'qwen/qwen3.8-27b',
@@ -329,47 +325,44 @@ def test_ros_image_conversion(runtime, monkeypatch):
 
 @pytest.mark.parametrize('interrupt', ['keyboard', 'external'])
 def test_main_shutdown(runtime, interrupt):
-    """Handle both keyboard and ROS executor shutdown without leaking nodes."""
+    """Handle both keyboard and WebSocket executor shutdown without leaking nodes."""
     error = (
         KeyboardInterrupt
         if interrupt == 'keyboard'
-        else (runtime.module.ExternalShutdownException)
+        else runtime.ExternalShutdownException
     )
-    runtime.module.rclpy.spin.side_effect = error()
+    runtime.module.ws_node.spin.side_effect = error()
     runtime.module.main()
     assert runtime.instances[-1].destroyed == 1
-    runtime.module.rclpy.shutdown.assert_called_once()
+    runtime.module.ws_node.shutdown.assert_called_once()
 
 
 def test_webcam_array_to_cloud(runtime, monkeypatch):
-    """Pass webcam BGR arrays directly to the provider without cv_bridge."""
+    """Pass webcam BGR arrays directly to the provider without decoding."""
     node = runtime.module.VlmNode()
     describe = Mock(return_value='มีวงกลม')
     monkeypatch.setattr(runtime.module, 'describe_frame', describe)
     frame = np.zeros((10, 10, 3), np.uint8)
     assert node._describe(frame) == 'มีวงกลม'
     assert describe.call_args.args[0] is frame
-    node._bridge.imgmsg_to_cv2.assert_not_called()
     node.destroy_node()
 
 
-def test_main_startup_failure(runtime, monkeypatch):
-    """Shut down the ROS context if constructor configuration fails."""
+def test_main_startup_failure(runtime):
+    """Shut down the WebSocket context if constructor configuration fails."""
     runtime.overrides['interval_sec'] = 0
     with pytest.raises(ValueError):
         runtime.module.main()
-    runtime.module.rclpy.shutdown.assert_called_once()
+    runtime.module.ws_node.shutdown.assert_called_once()
     assert runtime.instances[-1].destroyed == 1
 
 
 def test_external_context_already_shutdown(runtime):
-    """Avoid a second shutdown when ROS has already closed the context."""
-    runtime.module.rclpy.spin.side_effect = (
-        runtime.module.ExternalShutdownException()
-    )
-    runtime.module.rclpy.ok = lambda: False
+    """Avoid a second shutdown when WebSocket context has already closed."""
+    runtime.module.ws_node.spin.side_effect = runtime.ExternalShutdownException()
+    runtime.module.ws_node.ok = lambda: False
     runtime.module.main()
-    runtime.module.rclpy.shutdown.assert_not_called()
+    runtime.module.ws_node.shutdown.assert_not_called()
 
 
 def test_worker_does_not_block_camera_callbacks(runtime, monkeypatch):
