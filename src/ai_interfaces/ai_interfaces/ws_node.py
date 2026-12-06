@@ -125,8 +125,6 @@ def try_shutdown(*, context: WsContext | None = None) -> None:
 
 
 class _ClockTime:
-    """Timestamp supporting both integer nanoseconds and Time message conversion."""
-
     def __init__(self, nanoseconds: int) -> None:
         self.nanoseconds = int(nanoseconds)
 

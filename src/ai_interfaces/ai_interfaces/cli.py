@@ -12,8 +12,6 @@ from ai_interfaces.ws_node import SingleThreadedWsExecutor, WsContext, WsNode
 
 
 class _RawMessage:
-    """Pass-through message adapter for printing untyped JSON topics."""
-
     def __init__(self, payload: dict[str, Any]) -> None:
         self.payload = payload
 

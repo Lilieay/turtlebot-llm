@@ -28,7 +28,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def find_forbidden_imports_in_source(source: str, filename: str = '<memory>') -> list[str]:
-    """Return any forbidden top-level imports found by parsing Python AST."""
     tree = ast.parse(source, filename=filename)
     hits: list[str] = []
     for node in ast.walk(tree):
@@ -55,7 +54,6 @@ def _iter_repo_python_files() -> list[Path]:
 
 
 def test_no_forbidden_ros2_or_linux_imports():
-    """Verify every Python file in the repo imports zero ROS 2 or Linux-only modules."""
     violations: list[str] = []
     py_files = _iter_repo_python_files()
     assert py_files, 'Expected Python files in repository'
@@ -66,7 +64,6 @@ def test_no_forbidden_ros2_or_linux_imports():
 
 
 def test_no_ros2_build_manifests_or_opt_ros_scripts():
-    """Verify CMake, package.xml, ROS IDL files, and /opt/ros shell scripts are gone."""
     bad_files: list[str] = []
     for path in REPO_ROOT.rglob('*'):
         if '.git' in path.parts or '.venv' in path.parts or '.audit' in path.parts:
@@ -81,7 +78,6 @@ def test_no_ros2_build_manifests_or_opt_ros_scripts():
 
 
 def test_gate_catches_planted_forbidden_imports():
-    """Prove the AST gate fails on forbidden ROS 2 and POSIX imports."""
     assert find_forbidden_imports_in_source('import rclpy\n') == ['<memory>:1: import rclpy']
     assert find_forbidden_imports_in_source('from fcntl import flock\n') == [
         '<memory>:1: from fcntl import ...',

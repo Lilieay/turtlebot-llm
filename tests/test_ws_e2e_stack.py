@@ -47,7 +47,6 @@ class _StubModel:
 
 
 def test_e2e_ws_stack_probe_param_switch_navigation_and_scene():
-    """Verify probe, param CLI, navigation, cancel, and scene captions over real TCP."""
     hub = WsHubServer(host='127.0.0.1', port=0)
     ws_url = hub.start_background()
     ctx = WsContext(ws_url=ws_url)
@@ -141,7 +140,6 @@ def test_e2e_ws_stack_probe_param_switch_navigation_and_scene():
 
 
 def test_run_stack_subprocess_starts_hub_mock_robot_and_probe(tmp_path):
-    """Verify run_stack.py boots cross-platform child processes and shuts down cleanly."""
     port = _free_port()
     ws_url = f'ws://127.0.0.1:{port}'
     log_path = tmp_path / 'run_stack.log'

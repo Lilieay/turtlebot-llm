@@ -13,7 +13,6 @@ from vlm_pkg import vlm__node
 
 
 def test_ws_image_to_scene(monkeypatch):
-    """Deliver a synthetic camera message through WebSocket pub/sub."""
     suffix = uuid4().hex
     image_topic = f'/vlm_qa_{suffix}/image'
     scene_topic = f'/vlm_qa_{suffix}/scene'
